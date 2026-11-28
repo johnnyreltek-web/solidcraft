@@ -679,7 +679,19 @@ fn want(h: &mut HomeState, key: &str) {
 
 /// Share the Start page's saved-file previews with Insert Design.
 pub(crate) fn request_file_previews<'a>(app: &mut SolveApp, ctx: &egui::Context, paths: impl Iterator<Item = &'a str>) {
+    poll(app, ctx);
     for path in paths {
+        // A newer save can replace the single remembering receiver, leaving an older
+        // request without a worker. Retry it once the live workers have finished.
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.home.rx.is_none()
+            && app.home.remembering.is_none()
+            && app.home.thumbs.get(path).is_some_and(Option::is_none)
+            && !app.home.failed.contains(path)
+            && !app.home.queued.iter().any(|key| key == path)
+        {
+            app.home.thumbs.remove(path);
+        }
         want(&mut app.home, path);
     }
     poll(app, ctx);
@@ -1559,6 +1571,53 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert!(decode_thumbnail(vec![0; 600_000]).is_none());
         assert!(decode_thumbnail(vec![0; 24]).is_none());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn file_picker_recovers_abandoned_save_previews_without_retrying_failures() {
+        let mut app = crate::test_support::sample_app();
+        app.home = HomeState::default();
+        let ctx = crate::fonts::test_context();
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("solidcraft-picker-thumb-{}-{nonce}.sc", std::process::id()));
+        let key = path.to_string_lossy().into_owned();
+        let png = solidcraft_viewport::png(THUMB[0], THUMB[1], vec![128; THUMB[0] * THUMB[1] * 4]).unwrap();
+        let bytes = solidcraft_engine::io::write_design_container_with_thumbnail(
+            &Session::default().doc,
+            solidcraft_engine::io::DesignCompression::Fast,
+            None,
+            None,
+            Some(&png),
+        )
+        .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        app.home.thumbs.insert(key.clone(), None);
+        let failed = "failed-picker-preview";
+        app.home.thumbs.insert(failed.into(), None);
+        app.home.failed.insert(failed.into());
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.home.remembering = Some(rx);
+        for _ in 0..2 {
+            request_file_previews(&mut app, &ctx, [key.as_str(), failed].into_iter());
+            assert!(app.home.rx.is_none() && app.home.queued.is_empty(), "do not duplicate live work");
+        }
+        // A disconnected final receiver must be drained before scanning for abandoned work.
+        drop(tx);
+        request_file_previews(&mut app, &ctx, [key.as_str(), failed].into_iter());
+        if !app.home.thumbs.get(&key).is_some_and(Option::is_some) {
+            let rx = app.home.rx.take().expect("the abandoned preview was queued");
+            let (loaded, image, _) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert_eq!(loaded, key);
+            assert!(image.is_some(), "load the existing portable thumbnail");
+            install(&mut app.home, &ctx, &loaded, image);
+        }
+        request_file_previews(&mut app, &ctx, [key.as_str(), failed].into_iter());
+        assert!(app.home.thumbs.get(&key).is_some_and(Option::is_some));
+        assert!(app.home.failed.contains(failed));
+        assert!(app.home.rx.is_none() && app.home.queued.is_empty(), "loaded and failed previews are terminal");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
