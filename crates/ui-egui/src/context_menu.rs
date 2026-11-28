@@ -3821,8 +3821,8 @@ fn show_menu(app: &mut SolveApp, ctx: &egui::Context) {
                 crate::ui_kit::Menu::show(ui, picker_width, |ui| {
                     egui::ScrollArea::vertical().max_height((picker_room - MENU_CHROME).max(1.0)).show(ui, |ui| {
                         for (k, item) in list.iter().enumerate() {
-                            if item.id != "ui.insertOpenDesign" {
-                                picked = list_row_lit(ui, item, key_row == Some(k)).or(picked.take());
+                            if item.is_sep() || item.is_heading() {
+                                let _ = list_row_lit(ui, item, false);
                                 continue;
                             }
                             let art = item
@@ -3830,7 +3830,8 @@ fn show_menu(app: &mut SolveApp, ctx: &egui::Context) {
                                 .as_ref()
                                 .and_then(|params| params.get("path")?.as_str())
                                 .and_then(|path| crate::home::file_art(&app.home, path));
-                            let row = MenuItem::from_item(item, key_row == Some(k)).show_file(ui, art);
+                            let kit = MenuItem::from_item(item, key_row == Some(k));
+                            let row = if item.id == "ui.insertOpenDesign" { kit.show_file(ui, art) } else { kit.show(ui) };
                             if key_row == Some(k) && ui.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::ArrowDown)) {
                                 row.scroll_to_me(None);
                             }
