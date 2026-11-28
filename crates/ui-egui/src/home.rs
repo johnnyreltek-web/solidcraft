@@ -658,11 +658,11 @@ fn want(h: &mut HomeState, key: &str) {
 pub(crate) fn request_file_previews<'a>(app: &mut SolveApp, ctx: &egui::Context, paths: impl Iterator<Item = &'a str>) {
     poll(app, ctx);
     for path in paths {
-        // A newer save can replace the single remembering receiver, leaving an older
-        // request without a worker. Retry it once the live workers have finished.
+        // A disconnected preview worker can leave an empty cached entry. Retry it
+        // once the live workers have finished, without retrying terminal failures.
         #[cfg(not(target_arch = "wasm32"))]
         if app.home.rx.is_none()
-            && app.home.remembering.is_none()
+            && app.home.remembering.is_empty()
             && app.home.thumbs.get(path).is_some_and(Option::is_none)
             && !app.home.failed.contains(path)
             && !app.home.queued.iter().any(|key| key == path)
@@ -1574,7 +1574,7 @@ mod tests {
         app.home.thumbs.insert(failed.into(), None);
         app.home.failed.insert(failed.into());
         let (tx, rx) = std::sync::mpsc::channel();
-        app.home.remembering = Some(rx);
+        app.home.remembering.push((key.clone(), rx));
         for _ in 0..2 {
             request_file_previews(&mut app, &ctx, [key.as_str(), failed].into_iter());
             assert!(app.home.rx.is_none() && app.home.queued.is_empty(), "do not duplicate live work");
