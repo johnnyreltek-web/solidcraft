@@ -525,13 +525,12 @@ fn occurrence_eye_and_fold_are_independent_and_survive_rename() {
     assert!(h.app.session.occurrence_visible(&[second]));
 }
 
-/// Sets the open Move/Copy dialog's X distance as typed, and whether OK captures.
-fn set_move(h: &mut Harness, x: &str, capture: bool) {
+/// Sets the open Move/Copy dialog's X distance as typed.
+fn set_move(h: &mut Harness, x: &str) {
     let d = h.app.dialog.as_mut().unwrap();
     if let crate::dialogs::Kind::Move { x: value, .. } = &mut d.kind {
         *value = x.into();
     }
-    d.extra.insert("capture".into(), json!(capture));
     h.frames(2);
 }
 
@@ -553,22 +552,21 @@ fn move_copy_on_a_component_moves_on_from_its_pending_move_and_keeps_the_others(
     let items = context_menu::items(&h.app, &Target::Occurrence { path: vec![second] });
     let movement = items.iter().find(|i| i.id == "ui.moveOccurrence").unwrap();
     context_menu::run_item(&mut h.app, movement, egui::Pos2::ZERO);
-    assert!(h.app.tree.capture_prompt.is_none(), "moving a component on asks nothing first");
-    set_move(&mut h, "10 mm", false);
+    set_move(&mut h, "10 mm");
     press_ok(&mut h);
     assert!((x(&h) - 65.0).abs() < 1e-8, "on from its pending move: {}", x(&h));
     assert_eq!(h.app.session.pending_moves[&first], first_pending);
 
     context_menu::run_item(&mut h.app, movement, egui::Pos2::ZERO);
-    set_move(&mut h, "3 mm", false);
+    set_move(&mut h, "3 mm");
     crate::dialogs::cancel(&mut h.app);
     assert!((x(&h) - 65.0).abs() < 1e-8, "Cancel leaves it where it was: {}", x(&h));
     assert_eq!(h.app.session.pending_moves[&first], first_pending);
 
     context_menu::run_item(&mut h.app, movement, egui::Pos2::ZERO);
-    set_move(&mut h, "0 mm", true);
+    set_move(&mut h, "0 mm");
     press_ok(&mut h);
-    assert!(h.app.session.pending_moves.is_empty(), "Capture All Positions captures the other component's move too");
+    assert_eq!(h.app.session.pending_moves[&first], first_pending);
     assert!((x(&h) - 65.0).abs() < 1e-8);
 }
 
@@ -657,16 +655,16 @@ fn occurrence_distance_editor_reads_inches_and_keeps_four_digits_in_model_space(
     let movement = items.iter().find(|i| i.id == "ui.moveOccurrence").unwrap();
     context_menu::run_item(&mut h.app, movement, egui::Pos2::ZERO);
     h.settle();
-    let original = h.app.session.doc.to_json();
-    set_move(&mut h, "1.2345", false);
+    let features = h.app.session.doc.features.len();
+    set_move(&mut h, "1.2345");
     press_ok(&mut h);
-    let moved = h.app.session.pending_moves[&first];
+    let moved = h.app.session.doc.occurrences.iter().find(|o| o.id == first).unwrap().transform;
     assert!((moved[3][0] - 31.3563).abs() < 1e-8, "{moved:?}");
-    assert_eq!(h.app.session.doc.to_json(), original, "a pending move does not alter the stored design");
+    assert_eq!(h.app.session.doc.features.len(), features);
     h.app.session.selection = vec![Sel::Occurrence { path: vec![first] }];
     let bounds = crate::viewport::selection_bounds(&h.app).unwrap();
     assert!((bounds.min.x - 31.3563).abs() < 1e-6);
-    h.app.run("component.revert_position", json!({"occurrences":[first]})).unwrap();
+    h.app.run("edit.undo", json!({})).unwrap();
     assert!(h.app.session.pending_moves.is_empty());
 }
 
@@ -1134,7 +1132,7 @@ fn construction_features_keep_their_labels_and_styling() {
 }
 
 #[test]
-fn nested_component_move_with_capture_false_preserves_world_expression_and_rebuilds() {
+fn nested_direct_component_move_preserves_world_expression_and_rebuilds() {
     let mut h = Harness::new();
     h.app.run("parameters.add", json!({"name": "dx", "expression": "15 mm"})).unwrap();
     let outer = h.app.run("component.create", json!({"name": "Outer", "grounded": false})).unwrap()["occurrence"].as_u64().unwrap();
@@ -1147,24 +1145,15 @@ fn nested_component_move_with_capture_false_preserves_world_expression_and_rebui
     h.settle();
     {
         let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
         if let crate::dialogs::Kind::Move { x, .. } = &mut d.kind {
             *x = "dx".into();
         }
     }
     press_ok(&mut h);
-    assert!(h.app.session.pending_moves.contains_key(&inner));
+    assert!(h.app.session.pending_moves.is_empty());
     let bounds = |h: &Harness| h.app.session.world_state().unwrap().body("InnerBox").unwrap().mesh().bounds();
     let b1 = bounds(&h);
     assert!((b1.min.x - 5.0).abs() < 1e-5 && (b1.max.x - 15.0).abs() < 1e-5, "moved along world +X: {b1:?}");
-
-    let cap = h.app.run("component.capture_position", json!({})).unwrap();
-    let cp_id = cap["feature"].as_u64().unwrap();
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.feature(cp_id).unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].space, solidcraft_engine::doc::MoveSpace::World);
-    assert_eq!(moves[0].translate[0], "dx");
 
     h.app.run("parameters.change", json!({"name": "dx", "expression": "30 mm"})).unwrap();
     let b2 = bounds(&h);

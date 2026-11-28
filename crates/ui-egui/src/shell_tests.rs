@@ -157,29 +157,6 @@ fn assert_host_legacy_windows_closed(h: &Harness) {
 }
 
 #[test]
-fn host_retains_the_pending_capture_question() {
-    let (mut h, _, occurrence) = crate::test_support::component_box();
-    h.app.home.open = false;
-    h.app.preferences.language = "en".into();
-    h.app.run("occurrence.move", json!({"occurrence":occurrence,"translate":[10,0,0],"capture":false})).unwrap();
-    h.settle();
-    let pending = h.app.session.pending_moves.clone();
-    assert_panel_host_preserves_design(&mut h, |h| {
-        h.app.start("sketch.create");
-        h.frames(3);
-        assert_eq!(h.app.tree.capture_prompt.as_deref(), Some("sketch.create"));
-        assert!(h.app.dialog.is_none(), "the guarded command still waits for its existing question");
-        assert!(h.widget("Capture Position").is_some() && h.widget("Revert").is_some());
-        assert_host_legacy_window(h, rect_of("dialog:window").unwrap());
-        h.step(&json!({"click":{"handle":"dialog:cancel"}})).unwrap();
-        h.frames(2);
-        assert!(h.app.tree.capture_prompt.is_none() && h.app.dialog.is_none());
-        assert_eq!(h.app.session.pending_moves, pending);
-        assert_host_legacy_windows_closed(h);
-    });
-}
-
-#[test]
 fn host_keeps_legacy_canvas_cloud_and_attachment_drafts_with_only_visible_footprints() {
     let mut h = Harness::new();
     h.app.home.open = false;

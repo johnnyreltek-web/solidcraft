@@ -102,8 +102,8 @@ pub struct Request {
     pub(crate) param_check: Option<(solidcraft_engine::schema::ParamCheck, Vec<String>)>,
     /// The status line once the file is in, in place of the usual one.
     pub note: Option<String>,
-    /// The interactive Insert Design picker opens placement after the part loads.
-    pub(crate) place_inserted_design: bool,
+    /// Open placement after an interactive linked-design or STEP insertion.
+    place_after_insert: bool,
     /// Which operation it is ([`crate::operations::serial`]).
     pub serial: u64,
     /// The tab whose design it works on (an insert, an export, Update Links), set when it is
@@ -147,7 +147,7 @@ impl Request {
             gerber: false,
             param_check: None,
             note: None,
-            place_inserted_design: false,
+            place_after_insert: false,
             serial: crate::operations::serial(),
             tab: None,
             tries: 0,
@@ -160,13 +160,34 @@ impl Request {
             new_tab: false,
         }
     }
+    pub(crate) fn interactive(path: &str, kind: Kind) -> Self {
+        let mut request = Self::new(path, kind);
+        request.place_after_insert = request.kind == Kind::InsertDesign
+            || (request.kind == Kind::Insert && solidcraft_engine::io::formats::import_for_path(path).is_some_and(|format| format.id == "step"));
+        request
+    }
+
     /// It adds what it reads to the active design.
     fn insert(&self) -> bool {
         matches!(self.kind, Kind::Insert | Kind::InsertDesign)
     }
 
+    fn prepare_insert_placement(enabled: bool, session: &mut Session, result: &Value) -> Result<(), LoadFailure> {
+        if enabled
+            && let Some(occurrence) = result.get("occurrence").and_then(Value::as_u64)
+            && session.doc.occurrences.iter().any(|entry| entry.id == occurrence && entry.grounded)
+        {
+            // Release the first imported component in the computed insertion so placement
+            // can move it and Undo still reverts the import.
+            let undo_count = session.undo.len();
+            session.execute("occurrence.ground", &json!({"occurrence": occurrence, "grounded": false}))?;
+            session.undo.truncate(undo_count);
+        }
+        Ok(())
+    }
+
     fn open_insert_placement(&self, app: &mut SolveApp, result: &Value) {
-        if !self.place_inserted_design || app.dialog.is_some() {
+        if !self.place_after_insert || app.dialog.is_some() {
             return;
         }
         let Some(occurrence) = result.get("occurrence").and_then(Value::as_u64) else { return };
@@ -604,7 +625,7 @@ pub fn begin(app: &mut SolveApp, path: &str, insert: bool) {
     if crate::import_options::ask(app, path, insert) {
         return;
     }
-    let mut request = Request::new(path, if insert { Kind::Insert } else { Kind::Open });
+    let mut request = Request::interactive(path, if insert { Kind::Insert } else { Kind::Open });
     if !insert && app.preferences.verify_opened_designs && solidcraft_engine::io::is_design_path(path) {
         request.options.insert("verify".into(), json!(true));
         request.auto_verify = true;
@@ -911,7 +932,7 @@ pub fn control(app: &mut SolveApp, req: crate::control::ControlRequest) -> Optio
         gerber: false,
         param_check,
         note: None,
-        place_inserted_design: false,
+        place_after_insert: false,
         serial: crate::operations::serial(),
         tab: None,
         tries: 0,
@@ -1103,6 +1124,7 @@ fn start(app: &mut SolveApp) {
     let worker_gate = app.file_load.worker_gate.take();
     // A plugin's failure is worded on the worker, in the window's language.
     let language = app.preferences.language.clone();
+    let place_after_insert = request.place_after_insert;
     let spawned = std::thread::Builder::new().name("file-load".into()).spawn(move || {
         let _language = solidcraft_ui_text::scope(&language);
         #[cfg(test)]
@@ -1133,7 +1155,9 @@ fn start(app: &mut SolveApp) {
         // Servers allowed once hold for this request only, on this worker thread.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solidcraft_engine::io::vfs::allowing_hosts(&allow_hosts, || {
-                compute(scratch, command, &params, scope, thumbnail, export, &worker_phase, &worker_progress)
+                let mut made = compute(scratch, command, &params, scope, thumbnail, export, &worker_phase, &worker_progress)?;
+                Request::prepare_insert_placement(place_after_insert, &mut made.session, &made.result)?;
+                Ok(made)
             })
         }))
         .unwrap_or_else(|_| Err("the file operation failed; the current design is unchanged".into()));
@@ -1283,7 +1307,11 @@ fn step_staged(running: &mut Running) {
         if staged.warmed < world.bodies.len() {
             return;
         }
-        let (Some(session), Some(result)) = (staged.session.take(), staged.ran.take()) else { return };
+        let (Some(mut session), Some(result)) = (staged.session.take(), staged.ran.take()) else { return };
+        if let Err(error) = Request::prepare_insert_placement(running.request.place_after_insert, &mut session, &result) {
+            send(staged, Err(error));
+            return;
+        }
         let thumbnail = staged.command == "doc.open" && staged.triangles <= STAGED_THUMBNAIL_TRIANGLES;
         send(staged, Ok(Made { session, result, thumbnail }));
         return;

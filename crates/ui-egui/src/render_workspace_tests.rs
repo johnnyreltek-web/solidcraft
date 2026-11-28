@@ -3522,7 +3522,7 @@ fn render_workspace_view_keys_double_middle_click_and_navigators_work() {
         off(&mut h);
         let handle = match style {
             // Custom draws the signed axes until a body is chosen.
-            crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => "axis_view:home",
+            crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Cube | crate::prefs::NavigatorStyle::Custom => "axis_view:home",
         };
         h.step(&json!({"click":{"handle":handle}})).unwrap();
         h.settle();

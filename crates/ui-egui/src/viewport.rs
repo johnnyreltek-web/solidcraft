@@ -6186,6 +6186,7 @@ pub(crate) fn section_clip(
 pub(crate) fn axis_view_size(style: crate::prefs::NavigatorStyle) -> f32 {
     match style {
         crate::prefs::NavigatorStyle::Axes => 116.0,
+        crate::prefs::NavigatorStyle::Cube => crate::ui_kit::view_cube::NAVIGATOR_SIZE,
         crate::prefs::NavigatorStyle::Custom => navigator_controls::SIZE,
     }
 }
@@ -11637,7 +11638,7 @@ fn axis_center(app: &SolveApp, rect: Rect) -> Pos2 {
     let c = axis_rect(app, rect).center();
     // The compass sits a little higher in its reserved box (less margin above, the same on the
     // right); the box itself is unchanged.
-    if crate::view_gizmo::style(app) == crate::prefs::NavigatorStyle::Axes { c - vec2(0.0, AXIS_CENTER_LIFT) } else { c }
+    if crate::view_gizmo::style(app) == crate::prefs::NavigatorStyle::Custom { c } else { c - vec2(0.0, AXIS_CENTER_LIFT) }
 }
 
 /// How far the signed-axis compass is lifted inside its reserved box.
@@ -11676,6 +11677,11 @@ fn view_axes(cam: &Camera) -> crate::view_compass::ViewAxes {
     crate::view_compass::ViewAxes { right: right.into(), up: up.into(), back: back.into() }
 }
 
+fn cube_view_axes(cam: &Camera) -> crate::view_compass::ViewAxes {
+    let (right, up, back) = cam.basis();
+    crate::view_compass::ViewAxes { right: cam.to_frame(right).into(), up: cam.to_frame(up).into(), back: cam.to_frame(back).into() }
+}
+
 /// Six signed world axes, sorted back to front so overlapping tips have one owner (for checks).
 #[cfg(test)]
 fn axis_tips(cam: &Camera, c: Pos2) -> Vec<crate::view_compass::Tip> {
@@ -11712,6 +11718,9 @@ fn axis_view_orbit(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) -> bool {
         let shown = crate::view_gizmo::shown(app);
         match shown.style {
             crate::prefs::NavigatorStyle::Custom if shown.shape.is_some() => body_gizmo::drag_origin(app, rect, p),
+            crate::prefs::NavigatorStyle::Cube => {
+                crate::ui_kit::view_cube::contains(&cube_view_axes(&app.cam), axis_center(app, rect), p)
+            }
             crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => axis_rect(app, rect).contains(p),
         }
     });
@@ -11764,11 +11773,11 @@ pub(crate) fn axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focus
     let shown = crate::view_gizmo::shown(app);
     match shown.style {
         crate::prefs::NavigatorStyle::Custom if shown.shape.is_some() => body_gizmo::show(app, ui, rect, shown),
-        crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => signed_axis_view(app, ui, rect, focused_view),
+        style => built_in_navigator(app, ui, rect, focused_view, style == crate::prefs::NavigatorStyle::Cube),
     }
 }
 
-fn signed_axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_view: bool) {
+fn built_in_navigator(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_view: bool, cube: bool) {
     if !axis_rect(app, rect).is_positive() || !axis_rect(app, rect).is_finite() {
         app.viewport.axis_drag = None;
         crate::scenario::publish_count("axis_view_highlights", 0.0);
@@ -11776,10 +11785,11 @@ fn signed_axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_v
     }
     crate::scenario::publish_rect("axis_view:outer", axis_rect(app, rect));
     let orbiting = axis_view_orbit(app, ui, rect);
+    let axes = if cube { cube_view_axes(&app.cam) } else { view_axes(&app.cam) };
     let compass = crate::view_compass::Compass {
         clip: rect,
         centre: axis_center(app, rect),
-        axes: view_axes(&app.cam),
+        axes,
         hover: ui.input(|i| i.pointer.hover_pos()).filter(|p| ui.is_enabled() && ui.rect_contains_pointer(rect) && !crate::shell::covered(app, *p)),
         orbiting,
         snap_hint: !app.preferences.free_orbit,
@@ -11790,6 +11800,38 @@ fn signed_axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_v
             app.tr("ui.navigator_roll_clockwise").to_owned(),
         ]),
     };
+    if cube {
+        use crate::ui_kit::view_cube::Action;
+        match crate::ui_kit::view_cube::show(ui, &compass) {
+            Some(Action::Snap(direction)) => {
+                let frame = Vec3::from(direction);
+                let mut camera = app.cam.looking_from(app.cam.from_frame(frame));
+                if frame.x == 0.0 && frame.y == 0.0 {
+                    camera.yaw = nearest_quarter_turn(app.cam.yaw);
+                }
+                app.animate_turn(camera);
+            }
+            Some(Action::Home) => app.animate_view("home"),
+            Some(Action::TurnAround) => turn_navigator_around(app),
+            Some(Action::Adjacent { horizontal, positive }) => {
+                let mut camera = app.cam;
+                let (right, up, _) = camera.basis();
+                let screen = if horizontal { right } else { up } * if positive { 1.0 } else { -1.0 };
+                if let Some(neighbour) = crate::view_compass::AXES
+                    .map(|(_, d)| Vec3::from(d))
+                    .into_iter()
+                    .max_by(|a, b| screen.dot(*a).total_cmp(&screen.dot(*b)))
+                {
+                    let turn = std::f64::consts::FRAC_PI_2;
+                    camera.rotate_in_view(Vec3::new(-turn * up.dot(neighbour), turn * right.dot(neighbour), 0.0));
+                    app.animate_turn(camera);
+                }
+            }
+            Some(Action::Roll { clockwise }) => roll_navigator(app, clockwise),
+            None => {}
+        }
+        return;
+    }
     // The compass returns a view action; its drag came from `axis_view_orbit` above.
     match crate::view_compass::show(ui, &compass) {
         Some(crate::view_compass::ViewAction::Snap { direction, .. }) => {
@@ -11803,20 +11845,22 @@ fn signed_axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_v
             app.animate_turn(to);
         }
         Some(crate::view_compass::ViewAction::Home) => app.animate_view("home"),
-        Some(crate::view_compass::ViewAction::TurnAround) => {
-            let camera = app.cam_anim.as_ref().map_or(app.cam, |animation| animation.to);
-            let _ = app.run("view.navigate", json!({"camera":camera,"action":"turn_around","fit":app.preferences.navigator_fit}));
-        }
-        Some(crate::view_compass::ViewAction::Roll { clockwise }) => {
-            let mut camera = app.cam_anim.as_ref().map_or(app.cam, |animation| animation.to);
-            let quarter_turn = std::f64::consts::FRAC_PI_2;
-            let delta = if clockwise { quarter_turn } else { -quarter_turn };
-            camera.roll = (camera.roll + delta + std::f64::consts::PI)
-                .rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
-            app.animate_to(camera);
-        }
+        Some(crate::view_compass::ViewAction::TurnAround) => turn_navigator_around(app),
+        Some(crate::view_compass::ViewAction::Roll { clockwise }) => roll_navigator(app, clockwise),
         None => {}
     }
+}
+
+fn turn_navigator_around(app: &mut SolveApp) {
+    let camera = app.cam_anim.as_ref().map_or(app.cam, |animation| animation.to);
+    let _ = app.run("view.navigate", json!({"camera":camera,"action":"turn_around","fit":app.preferences.navigator_fit}));
+}
+
+fn roll_navigator(app: &mut SolveApp, clockwise: bool) {
+    let mut camera = app.cam_anim.as_ref().map_or(app.cam, |animation| animation.to);
+    let quarter_turn = std::f64::consts::FRAC_PI_2;
+    camera.roll_by(if clockwise { quarter_turn } else { -quarter_turn });
+    app.animate_to(camera);
 }
 
 /// At a halfway tie, prefer the square heading nearer the standard plan view.

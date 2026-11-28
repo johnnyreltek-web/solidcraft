@@ -71,7 +71,7 @@ fn occurrence_gizmo_drag_matches_numeric_input_and_preserves_joints_capture_and_
     let arrow = origin(&h, &[first]);
     assert!((arrow.x - initial.x - dragged).abs() < 1e-6, "the arrow moves this occurrence: {initial:?}->{arrow:?}");
     assert_eq!(h.app.cam, camera);
-    assert!(h.app.session.pending_moves.is_empty(), "Capture All Positions is ticked at first");
+    assert!(h.app.session.pending_moves.is_empty(), "placement is saved directly");
     assert_eq!(origin(&h, &[second]), peer);
     assert_eq!(serde_json::to_value(&h.app.session.doc.assembly.joints).unwrap(), joints);
     h.app.run("edit.undo", json!({})).unwrap();

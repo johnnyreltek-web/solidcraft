@@ -409,12 +409,6 @@ pub(crate) fn add_body_click(app: &mut SolveApp, hits: &[crate::viewport::Hit], 
     body.is_some()
 }
 
-/// Whether Capture All Positions is ticked (it is at first): OK captures every component move
-/// still pending, these and any made before, as the Capture Position command does.
-fn captures(d: &Dialog) -> bool {
-    d.extra.get("capture").and_then(Value::as_bool).unwrap_or(true)
-}
-
 /// The components picked without Create Copy, which move by their placement
 /// (`occurrence.move`) rather than by a Move feature on their bodies, as their exact
 /// placements. A component inside another picked one moves with it, so it is left out. An
@@ -477,13 +471,7 @@ fn check_no_inline_defs(d: &Dialog) -> Result<(), String> {
     Ok(())
 }
 
-/// What OK runs. Each component picked without Create Copy moves by its placement: when Capture
-/// All Positions is ticked, the moved occurrences and any other pending moves or driven joints
-/// are captured into a single `CapturePosition` timeline feature (and coalesced into one Undo
-/// step by `adopt_dialog`); when it is not ticked, the moves stay pending until Capture Position.
-/// The bodies picked (or, with Create Copy, the bodies and components) move by solid.move. Empty
-/// when only components are picked, nothing moved them and nothing is left to capture: OK then
-/// just closes.
+/// Build the commands that apply a Move/Copy edit.
 pub fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, String> {
     let places = placements(d);
     let (bodies, components) = targets(app, d);
@@ -494,20 +482,19 @@ pub fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, Stri
     let mut out = Vec::new();
     if !places.is_empty() {
         let m = transform(app, &p)?;
-        let capture = captures(d);
         let chained = chain(d).is_some();
-        let has_expr = !chained && ["translate", "origin", "angle"].into_iter().filter_map(|k| p.get(k)).any(has_param_ref);
-        let mut moved = Vec::new();
+        if !chained && p.get("angle").is_some_and(has_param_ref) {
+            return Err("Component placement needs a fixed rotation angle.".into());
+        }
+        let has_expr = !chained && ["translate", "origin"].into_iter().filter_map(|k| p.get(k)).any(has_param_ref);
         if !is_identity(&m) || has_expr {
             let matrix = chained.then(|| matrix_rows(&m));
             for path in &places {
                 let Some(&occurrence) = path.last() else { continue };
-                moved.push(occurrence);
                 let mut cmd_params = json!({
                     "occurrence": occurrence,
                     "path": path,
                     "space": "world",
-                    "capture": false,
                 });
                 if let Some(ref matrix) = matrix {
                     cmd_params["matrix"] = json!(matrix);
@@ -523,11 +510,6 @@ pub fn commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, Stri
                 }
                 out.push(("occurrence.move".to_string(), cmd_params));
             }
-        }
-        // Capture All Positions: record moved components and any pre-existing pending moves/joints
-        // into one editable CapturePosition timeline feature.
-        if capture && (!moved.is_empty() || !app.session.uncaptured_moves().is_empty() || app.session.uncaptured_joint_count() > 0) {
-            out.push(("component.capture_position".to_string(), json!({})));
         }
     }
     let moves_bodies = p.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty()) || p.get("occurrences").is_some();
@@ -566,13 +548,6 @@ pub(crate) fn preview(app: &SolveApp, d: &Dialog, cmds: &mut Vec<(String, Value)
             || p.get("bodies").and_then(Value::as_array).is_some_and(|b| !b.is_empty())
             || p.get("occurrences").and_then(Value::as_array).is_some_and(|o| !o.is_empty())
     });
-}
-
-/// The picked components whose positions are pending (moved, not captured yet): Revert Position
-/// puts just these back.
-pub(crate) fn revertible(app: &SolveApp, d: &Dialog) -> Vec<u64> {
-    let uncaptured = app.session.uncaptured_moves();
-    placements(d).iter().filter_map(|path| path.last().copied()).filter(|id| uncaptured.contains_key(id)).collect()
 }
 
 /// Whether OK has nothing to run (see [`commands`]).

@@ -1,4 +1,5 @@
 [
+  {"call": "ui.prefs", "params": {"navigator_style": "axes"}},
   {
     "note": "Signed axis tips own one highlight at a time and choose principal views."
   },

@@ -1565,19 +1565,6 @@ fn combined_history_reveal_opens_and_acknowledges_the_features_placement() {
 }
 
 #[test]
-fn browser_editors_have_one_app_owned_host_when_both_presentations_are_hidden() {
-    let (mut h, _, occurrence) = crate::test_support::component_box();
-    h.app.ui.show_browser = false;
-    h.app.ui.show_timeline = false;
-    h.app.run("occurrence.move", json!({"occurrence": occurrence, "translate": [10, 0, 0], "capture": false})).unwrap();
-    h.app.start("sketch.create");
-    h.frames(4);
-    assert!(drawn_rows().is_empty());
-    assert_eq!(h.app.tree.capture_prompt.as_deref(), Some("sketch.create"));
-    assert!(h.widget("Capture Position").is_some(), "the Capture Position question is hosted despite both panels being hidden");
-}
-
-#[test]
 fn body_reveal_waits_through_rollback_until_its_creator_is_presented_again() {
     let mut h = Harness::new();
     three_bodies(&mut h);

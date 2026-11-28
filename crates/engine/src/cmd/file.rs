@@ -2230,7 +2230,7 @@ fn write(
     solidcraft_io::vfs::check(path).map_err(|e| EngineError::Other(e.to_string()))?;
     check_design_name(cmd, path)?;
     // A move not captured yet isn't in the document a file holds: refuse, rather than write the
-    // file without it and say nothing (#9736). The app asks the Capture Position question first.
+    // file without it and say nothing (#9736). Pending API moves must be resolved explicitly.
     // An exploded view shown saves as before: its placements aren't the design's.
     if s.moved_uncaptured() {
         let moved: Vec<&str> = s.doc.occurrences.iter().filter(|o| s.pending_moves.contains_key(&o.id)).map(|o| o.name.as_str()).collect();

@@ -2293,3 +2293,18 @@ mod tests {
         assert_eq!(TabAccent::current(&egui::Context::default()), TabAccent::for_ramp(&Tokens::dark(), super::AccentRamp::Main));
     }
 }
+
+/// Fixed neutral colours for the orientation cube in every workspace theme.
+pub fn view_cube_colors() -> ViewCubeColors {
+    ViewCubeColors {
+        surface: [66, 74, 83, 94, 109].map(Color32::from_gray),
+        outline: Color32::from_gray(61),
+        label: Color32::from_gray(245),
+    }
+}
+
+pub struct ViewCubeColors {
+    pub surface: [Color32; 5],
+    pub outline: Color32,
+    pub label: Color32,
+}

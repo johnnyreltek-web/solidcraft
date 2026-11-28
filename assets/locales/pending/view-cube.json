@@ -1,0 +1,9 @@
+{
+  "en": {
+    "ui.view_cube": "View cube",
+    "ui.view_cube_down": "View the face below",
+    "ui.view_cube_left": "View the face to the left",
+    "ui.view_cube_right": "View the face to the right",
+    "ui.view_cube_up": "View the face above"
+  }
+}

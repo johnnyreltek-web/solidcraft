@@ -22,7 +22,6 @@ pub mod browser;
 pub mod browser_canvas;
 mod browser_defects;
 pub mod browser_links;
-pub mod browser_prompts;
 pub mod browser_search;
 #[cfg(test)]
 mod browser_search_tests;
@@ -2435,10 +2434,9 @@ impl SolveApp {
     /// nothing (#11593). The user chose the file, so its network server is allowed. `note`: the
     /// status line once it is in.
     pub(crate) fn insert_design_async(&mut self, path: &str, note: Option<String>) {
-        let mut request = file_load::Request::new(path, file_load::Kind::InsertDesign);
+        let mut request = file_load::Request::interactive(path, file_load::Kind::InsertDesign);
         request.allow_hosts = solidcraft_engine::io::vfs::network_host(path).into_iter().collect();
         request.note = note;
-        request.place_inserted_design = true;
         // A request that could not be queued has said why in the status line.
         let _ = file_load::begin_request(self, request);
     }
@@ -2955,11 +2953,6 @@ impl SolveApp {
         sketch_text_move::cancel_drag(self);
         if sketch_text::editing(self) || self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::TextMove(_))) {
             dialogs::cancel(self);
-        }
-        // A component moved without Capture Position: ask first (Capture, Revert or Cancel).
-        if browser::needs_capture(self, id) && !(id == "sketch.dimension" && self.session.active_sketch.is_some()) {
-            self.tree.capture_prompt = Some(id.to_string());
-            return;
         }
         // A line-type toggle changes the current drawing, including a partly picked shape.
         // Handle it before cancelling tools or inline dimensions.

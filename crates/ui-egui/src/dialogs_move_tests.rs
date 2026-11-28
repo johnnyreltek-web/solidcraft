@@ -1220,41 +1220,22 @@ fn a_component_picked_without_create_copy_moves_its_placement() {
     assert_eq!(p["bodies"], json!([]), "its bodies don't move by a Move feature");
     assert!(p.get("occurrences").is_none() && p.get("copy").is_none());
     type_x(&mut h, "15 mm");
-    let cmds = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(command_ids(&h), ["occurrence.move", "component.capture_position"], "Capture All Positions captures to timeline");
-    assert_eq!(cmds[0].1["capture"], json!(false), "staged pending move then captured into CapturePosition");
+    assert_eq!(command_ids(&h), ["occurrence.move"]);
     let features = h.app.session.doc.features.len();
     press_ok(&mut h);
     assert!(h.app.dialog.is_none());
     assert!(h.app.session.pending_moves.is_empty(), "captured");
     assert!((placement_x(&h, occurrence) - 15.0).abs() < 1e-6, "{}", placement_x(&h, occurrence));
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "CapturePosition feature added to the timeline");
-    assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(solidcraft_engine::doc::FeatureKind::CapturePosition { .. })));
+    assert_eq!(h.app.session.doc.features.len(), features, "placement creates no timeline entry");
     h.app.run("edit.undo", json!({})).unwrap();
     assert!(h.app.session.pending_moves.is_empty(), "one Undo takes the move back, not to a pending move");
-    assert_eq!(h.app.session.doc.features.len(), features, "one Undo removes the CapturePosition feature");
+    assert_eq!(h.app.session.doc.features.len(), features, "undo preserves the feature count");
     assert!(placement_x(&h, occurrence).abs() < 1e-9, "back where it was: {}", placement_x(&h, occurrence));
 }
 
 #[test]
-fn unticking_capture_all_positions_leaves_the_component_move_pending() {
+fn a_component_with_no_move_just_closes() {
     let (mut h, occurrence) = click_cube_in_move(true, false);
-    h.app.dialog.as_mut().unwrap().extra.insert("capture".into(), json!(false));
-    type_x(&mut h, "15 mm");
-    assert_eq!(command_ids(&h), ["occurrence.move"]);
-    assert_eq!(commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1["capture"], json!(false));
-    press_ok(&mut h);
-    assert!(h.app.dialog.is_none());
-    assert!(h.app.session.pending_moves.contains_key(&occurrence), "pending until Capture Position");
-    assert!((placement_x(&h, occurrence) - 15.0).abs() < 1e-6);
-    let captured = h.app.session.doc.occurrences.iter().find(|o| o.id == occurrence).unwrap().transform;
-    assert!(captured[3][0].abs() < 1e-9, "the design keeps its placement until captured");
-}
-
-#[test]
-fn a_component_neither_moved_nor_captured_just_closes() {
-    let (mut h, occurrence) = click_cube_in_move(true, false);
-    h.app.dialog.as_mut().unwrap().extra.insert("capture".into(), json!(false));
     assert!(nothing_to_run(&h.app, h.app.dialog.as_ref().unwrap()));
     press_ok(&mut h);
     assert!(h.app.dialog.is_none(), "OK closes");
@@ -1331,13 +1312,12 @@ fn opened_on_components_and_bodies_together_the_components_win() {
     assert_eq!(object_of(&h), OBJECT_COMPONENTS);
     assert_eq!(picks(&h), vec![occurrence(&[part]), occurrence(&[other])], "Pin stands for its component; the root body drops out");
     type_x(&mut h, "10 mm");
-    assert_eq!(command_ids(&h), ["occurrence.move", "occurrence.move", "component.capture_position"], "no Move feature for a body");
+    assert_eq!(command_ids(&h), ["occurrence.move", "occurrence.move"], "no Move feature for a body");
     let features = h.app.session.doc.features.len();
     press_ok(&mut h);
     assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
     assert!((placement_x(&h, part) - 10.0).abs() < 1e-6 && (placement_x(&h, other) - 10.0).abs() < 1e-6);
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "one CapturePosition feature for the components; no Move feature for the root body");
-    assert!(matches!(h.app.session.doc.features.last().map(|f| &f.kind), Some(solidcraft_engine::doc::FeatureKind::CapturePosition { .. })));
+    assert_eq!(h.app.session.doc.features.len(), features, "component placement creates no timeline entry");
 }
 
 #[test]
@@ -1465,54 +1445,6 @@ fn a_pasted_component_is_placed_not_copied() {
 }
 
 #[test]
-fn revert_position_offers_and_puts_back_only_the_picked_components() {
-    let (mut h, part, other) = two_parts_and_a_root_body();
-    for id in [part, other] {
-        h.app.run("occurrence.move", json!({"occurrence": id, "translate": [5, 0, 0], "capture": false})).unwrap();
-    }
-    open_on_occurrence(&mut h.app, vec![part], false);
-    assert_eq!(revertible(&h.app, h.app.dialog.as_ref().unwrap()), vec![part]);
-    h.app.run("component.revert_position", json!({"occurrences": revertible(&h.app, h.app.dialog.as_ref().unwrap())})).unwrap();
-    assert!(
-        !h.app.session.pending_moves.contains_key(&part) && h.app.session.pending_moves.contains_key(&other),
-        "the other component stays pending"
-    );
-    assert!(revertible(&h.app, h.app.dialog.as_ref().unwrap()).is_empty(), "nothing left to revert hides the button");
-    open_on_occurrence(&mut h.app, vec![other], false);
-    assert_eq!(revertible(&h.app, h.app.dialog.as_ref().unwrap()), vec![other]);
-    let mut d = h.app.dialog.take().unwrap();
-    switch_object(&h.app, &mut d, OBJECT_BODIES);
-    assert!(revertible(&h.app, &d).is_empty(), "bodies have no position to revert");
-}
-
-#[test]
-fn capture_all_positions_also_captures_the_components_moved_before() {
-    let (mut h, part, other) = two_parts_and_a_root_body();
-    h.app.run("parameters.add", json!({"name": "dx", "expression": "5 mm"})).unwrap();
-    h.app.run("occurrence.move", json!({"occurrence": other, "translate": ["dx", 0, 0], "capture": false})).unwrap();
-    open_on_occurrence(&mut h.app, vec![part], false);
-    type_x(&mut h, "10 mm");
-    assert_eq!(command_ids(&h), ["occurrence.move", "component.capture_position"]);
-    press_ok(&mut h);
-    assert!(h.app.session.pending_moves.is_empty(), "both captured");
-    assert!((placement_x(&h, part) - 10.0).abs() < 1e-6 && (placement_x(&h, other) - 5.0).abs() < 1e-6);
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.features.last().unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    let other_move = moves.iter().find(|m| m.occurrence == other).expect("pre-existing pending move captured");
-    assert_eq!(other_move.translate[0].as_ref(), "dx", "Capture All Positions must preserve pre-existing pending expr");
-    // Ticked with nothing typed, OK still captures what is pending; with nothing pending it just
-    // closes.
-    h.app.run("occurrence.move", json!({"occurrence": other, "translate": [5, 0, 0], "capture": false})).unwrap();
-    open_on_occurrence(&mut h.app, vec![part], false);
-    assert_eq!(command_ids(&h), ["component.capture_position"]);
-    press_ok(&mut h);
-    assert!(h.app.session.pending_moves.is_empty());
-    open_on_occurrence(&mut h.app, vec![part], false);
-    assert!(nothing_to_run(&h.app, h.app.dialog.as_ref().unwrap()));
-}
-
-#[test]
 fn a_body_hidden_while_it_moves_leaves_the_preview_but_still_moves() {
     let (mut h, part, _) = two_parts_and_a_root_body();
     open_on_occurrence(&mut h.app, vec![part], false);
@@ -1521,7 +1453,7 @@ fn a_body_hidden_while_it_moves_leaves_the_preview_but_still_moves() {
     assert_eq!(drawn(&h)[0].1["bodies"], json!(["Peg"]));
     h.app.run("browser.visibility", json!({"visible": false, "items": ["Peg"]})).unwrap();
     assert!(drawn(&h).is_empty(), "nothing shown is left to preview");
-    assert_eq!(command_ids(&h), ["occurrence.move", "component.capture_position"], "OK still moves it");
+    assert_eq!(command_ids(&h), ["occurrence.move"], "OK still moves it");
 }
 
 #[test]
@@ -2629,12 +2561,11 @@ fn a_free_move_keeps_the_pivot_it_turns_about() {
 }
 
 #[test]
-fn component_move_with_capture_false_forwards_translate_expressions_to_capture_position() {
+fn direct_component_move_preserves_translate_expressions() {
     let (mut h, occurrence) = click_cube_in_move(true, false);
     h.app.run("parameters.add", json!({"name": "gap", "expression": "15 mm"})).unwrap();
     h.app.run("parameters.add", json!({"name": "dy", "expression": "5 mm"})).unwrap();
     let d = h.app.dialog.as_mut().unwrap();
-    d.extra.insert("capture".into(), json!(false));
     if let Kind::Move { x, y, .. } = &mut d.kind {
         *x = "gap + 10 mm".into();
         *y = "dy".into();
@@ -2644,7 +2575,6 @@ fn component_move_with_capture_false_forwards_translate_expressions_to_capture_p
     assert_eq!(cmds[0].0, "occurrence.move");
     assert_eq!(cmds[0].1["translate"], json!(["gap + 10 mm", "dy", "0 mm"]));
     assert_eq!(cmds[0].1["space"], json!("world"));
-    assert_eq!(cmds[0].1["capture"], json!(false));
     for forbidden in ["matrix", "about", "bodies", "occurrences", "copy"] {
         assert!(cmds[0].1.get(forbidden).is_none(), "unexpected key {forbidden}: {}", cmds[0].1);
     }
@@ -2652,15 +2582,8 @@ fn component_move_with_capture_false_forwards_translate_expressions_to_capture_p
     press_ok(&mut h);
     assert!(h.app.dialog.is_none());
     assert_eq!(h.app.session.doc.features.len(), features);
-    assert!(h.app.session.pending_moves.contains_key(&occurrence));
+    assert!(h.app.session.pending_moves.is_empty());
     assert!((placement_x(&h, occurrence) - 25.0).abs() < 1e-6);
-
-    let cap = h.app.run("component.capture_position", json!({})).unwrap();
-    let cp_id = cap["feature"].as_u64().unwrap();
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.feature(cp_id).unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].translate, ["gap + 10 mm", "dy", "0 mm"]);
 
     h.app.run("parameters.change", json!({"name": "gap", "expression": "30 mm"})).unwrap();
     h.app.run("parameters.change", json!({"name": "dy", "expression": "12 mm"})).unwrap();
@@ -2669,62 +2592,11 @@ fn component_move_with_capture_false_forwards_translate_expressions_to_capture_p
 }
 
 #[test]
-fn component_move_forwards_single_axis_free_and_rotate_angle_expressions() {
-    let (mut h, occurrence) = click_cube_in_move(true, false);
-    h.app.run("parameters.add", json!({"name": "theta", "expression": "90 deg"})).unwrap();
-    {
-        let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
-        if let Kind::Move { x, rz, .. } = &mut d.kind {
-            *x = "10 mm".into();
-            *rz = "theta".into();
-        }
-    }
-    let cmds = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(cmds[0].0, "occurrence.move");
-    assert_eq!(cmds[0].1["translate"], json!(["10 mm", "0 mm", "0 mm"]));
-    assert_eq!(cmds[0].1["axis"], json!([0, 0, 1]));
-    assert_eq!(cmds[0].1["angle"], json!("theta"));
-    assert!(cmds[0].1.get("origin").is_some() && cmds[0].1.get("about").is_none() && cmds[0].1.get("bodies").is_none());
-
-    // Also test ROTATE mode with a picked edge (which sets `about` in `step()`, stripped for occurrence.move).
-    {
-        let d = h.app.dialog.as_mut().unwrap();
-        d.kind = kind(ROTATE, &h.app.session.doc);
-        d.inputs = inputs(ROTATE);
-        d.inputs[0].items = vec![Sel::Occurrence { path: vec![occurrence] }];
-        d.inputs[1].items = vec![Sel::Axis { name: "Z".into() }];
-        d.extra.insert("capture".into(), json!(false));
-        if let Kind::Move { angle, .. } = &mut d.kind {
-            *angle = "theta".into();
-        }
-    }
-    let rotate_cmds = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(rotate_cmds[0].0, "occurrence.move");
-    assert_eq!(rotate_cmds[0].1["angle"], json!("theta"));
-    assert_eq!(rotate_cmds[0].1["axis"], json!([0.0, 0.0, 1.0]));
-    assert!(rotate_cmds[0].1.get("about").is_none() && rotate_cmds[0].1.get("matrix").is_none());
-
-    press_ok(&mut h);
-    assert!(h.app.dialog.is_none());
-    let cap = h.app.run("component.capture_position", json!({})).unwrap();
-    let cp_id = cap["feature"].as_u64().unwrap();
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.feature(cp_id).unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].angle.as_deref(), Some("theta"));
-    h.app.run("parameters.change", json!({"name": "theta", "expression": "180 deg"})).unwrap();
-    let bounds = h.app.session.world_state().unwrap().body("Peg").unwrap().mesh().bounds();
-    assert!((bounds.max.x - 0.0).abs() < 1e-5 && (bounds.min.x + 20.0).abs() < 1e-5, "{bounds:?}");
-}
-
-#[test]
 fn component_move_multi_axis_free_rotate_preserves_translate_expr() {
     let (mut h, _) = click_cube_in_move(true, false);
     h.app.run("parameters.add", json!({"name": "gap", "expression": "12 mm"})).unwrap();
     {
         let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
         if let Kind::Move { x, rx, ry, .. } = &mut d.kind {
             *x = "gap".into();
             *rx = "10 deg".into();
@@ -2768,7 +2640,6 @@ fn component_move_zero_valued_param_expr_is_emitted_and_follows_change() {
     h.app.run("parameters.add", json!({"name": "gap", "expression": "0 mm"})).unwrap();
     {
         let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
         if let Kind::Move { x, .. } = &mut d.kind {
             *x = "gap".into();
         }
@@ -2778,30 +2649,10 @@ fn component_move_zero_valued_param_expr_is_emitted_and_follows_change() {
     assert_eq!(cmds[0].0, "occurrence.move");
     assert_eq!(cmds[0].1["translate"], json!(["gap", "0 mm", "0 mm"]));
     press_ok(&mut h);
-    assert!(h.app.session.pending_moves.contains_key(&occurrence));
-    h.app.run("component.capture_position", json!({})).unwrap();
+    assert!(h.app.session.pending_moves.is_empty());
     h.app.run("parameters.change", json!({"name": "gap", "expression": "25 mm"})).unwrap();
     let t = h.app.session.doc.occurrences.iter().find(|o| o.id == occurrence).unwrap().transform;
     assert!((t[3][0] - 25.0).abs() < 1e-6, "{t:?}");
-}
-
-#[test]
-fn component_move_with_capture_true_preserves_translate_expr_in_timeline_capture_position() {
-    let (mut h, occurrence) = click_cube_in_move(true, false);
-    h.app.run("parameters.add", json!({"name": "gap", "expression": "20 mm"})).unwrap();
-    type_x(&mut h, "gap");
-    let features = h.app.session.doc.features.len();
-    press_ok(&mut h);
-    assert!(h.app.dialog.is_none());
-    assert_eq!(h.app.session.doc.features.len(), features + 1, "Capture All Positions creates a CapturePosition timeline feature");
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.features.last().unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].translate[0].as_ref(), "gap");
-    assert!(h.app.session.pending_moves.is_empty());
-    assert!((placement_x(&h, occurrence) - 20.0).abs() < 1e-6);
-    h.app.run("parameters.change", json!({"name": "gap", "expression": "35 mm"})).unwrap();
-    assert!((placement_x(&h, occurrence) - 35.0).abs() < 1e-6);
 }
 
 #[test]
@@ -2811,99 +2662,14 @@ fn component_move_inch_design_preserves_expr_and_normalizes_bare_number() {
     h.app.run("parameters.add", json!({"name": "gap", "expression": "1 in"})).unwrap();
     {
         let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
         if let Kind::Move { x, y, .. } = &mut d.kind {
             *x = "gap".into();
             *y = "1.5".into();
         }
     }
     press_ok(&mut h);
-    let cap = h.app.run("component.capture_position", json!({})).unwrap();
-    let cp_id = cap["feature"].as_u64().unwrap();
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.feature(cp_id).unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].translate[0], "gap");
-    assert_eq!(moves[0].translate[1], "1.5 in");
     let bounds = h.app.session.world_state().unwrap().body("Peg").unwrap().mesh().bounds();
     assert!((bounds.min.x - 25.4).abs() < 1e-4 && (bounds.min.y - 38.1).abs() < 1e-4, "{bounds:?}");
-}
-
-#[test]
-fn component_move_free_zero_valued_angle_param_expr_is_emitted_and_follows_change() {
-    // 1. Default FREE mode with x = "0 mm" and rz = "theta" (theta = 0 deg), capture: false.
-    let (mut h, occurrence) = click_cube_in_move(true, false);
-    h.app.run("parameters.add", json!({"name": "theta", "expression": "0 deg"})).unwrap();
-    {
-        let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
-        if let Kind::Move { rz, .. } = &mut d.kind {
-            *rz = "theta".into();
-        }
-    }
-    assert!(!nothing_to_run(&h.app, h.app.dialog.as_ref().unwrap()), "zero-valued angle param in FREE mode must emit occurrence.move");
-    let cmds = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(cmds.len(), 1);
-    assert_eq!(cmds[0].0, "occurrence.move");
-    assert_eq!(cmds[0].1["angle"], json!("theta"));
-    assert_eq!(cmds[0].1["axis"], json!([0, 0, 1]));
-    assert!(cmds[0].1.get("origin").is_some());
-    press_ok(&mut h);
-    let cap = h.app.run("component.capture_position", json!({})).unwrap();
-    let cp_id = cap["feature"].as_u64().unwrap();
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h.app.session.doc.feature(cp_id).unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].angle.as_deref(), Some("theta"));
-    h.app.run("parameters.change", json!({"name": "theta", "expression": "90 deg"})).unwrap();
-    let t = h.app.session.doc.occurrences.iter().find(|o| o.id == occurrence).unwrap().transform;
-    assert!((t[0][1] - 1.0).abs() < 1e-6 && (t[1][0] + 1.0).abs() < 1e-6, "expected +90 deg Z rotation: {t:?}");
-
-    // 2. FREE mode with x = "10 mm" and rz = "theta" (theta = 0 deg), capture: true.
-    let (mut h2, occ2) = click_cube_in_move(true, false);
-    h2.app.run("parameters.add", json!({"name": "theta", "expression": "0 deg"})).unwrap();
-    {
-        let d = h2.app.dialog.as_mut().unwrap();
-        if let Kind::Move { x, rz, .. } = &mut d.kind {
-            *x = "10 mm".into();
-            *rz = "theta".into();
-        }
-    }
-    let cmds2 = commands(&h2.app, h2.app.dialog.as_ref().unwrap()).unwrap();
-    assert_eq!(cmds2[0].0, "occurrence.move");
-    assert_eq!(cmds2[0].1["capture"], json!(false));
-    assert_eq!(cmds2[0].1["translate"], json!(["10 mm", "0 mm", "0 mm"]));
-    assert_eq!(cmds2[0].1["axis"], json!([0, 0, 1]));
-    assert_eq!(cmds2[0].1["angle"], json!("theta"));
-    assert!(cmds2[0].1.get("origin").is_some());
-    assert_eq!(cmds2[1].0, "component.capture_position");
-    press_ok(&mut h2);
-    assert!((placement_x(&h2, occ2) - 10.0).abs() < 1e-6);
-    let solidcraft_engine::doc::FeatureKind::CapturePosition { moves, .. } = &h2.app.session.doc.features.last().unwrap().kind else {
-        panic!("expected CapturePosition");
-    };
-    assert_eq!(moves[0].angle.as_deref(), Some("theta"));
-
-    // 3. Body Move (solid.move) in FREE mode with theta = 0 deg also preserves angle: "theta".
-    let mut h3 = crate::scenario::Harness::new();
-    h3.app.run("parameters.add", json!({"name": "theta", "expression": "0 deg"})).unwrap();
-    h3.app.run("solid.box", json!({"length": 20, "width": 10, "height": 10, "body_name": "B"})).unwrap();
-    h3.app.start("solid.move");
-    {
-        let d = h3.app.dialog.as_mut().unwrap();
-        d.inputs[0].items = vec![Sel::Body { name: "B".into() }];
-        if let Kind::Move { rz, .. } = &mut d.kind {
-            *rz = "theta".into();
-        }
-    }
-    let d3 = h3.app.dialog.take().unwrap();
-    for (cmd, p) in crate::dialogs::apply_commands(&h3.app, &d3).unwrap() {
-        h3.app.run(&cmd, p).unwrap();
-    }
-    h3.app.run("parameters.change", json!({"name": "theta", "expression": "90 deg"})).unwrap();
-    let b = h3.app.session.world_state().unwrap().body("B").unwrap().mesh().bounds();
-    // 20x10x10 rotated +90 deg about its center (10, 5, 5) -> 10x20x10: x in [5..15], y in [-5..15].
-    assert!((b.min.x - 5.0).abs() < 1e-5 && (b.max.x - 15.0).abs() < 1e-5 && (b.min.y + 5.0).abs() < 1e-5 && (b.max.y - 15.0).abs() < 1e-5, "{b:?}");
 }
 
 #[test]
@@ -2945,7 +2711,6 @@ fn component_move_rejects_inline_param_definition_while_body_move_defines_it() {
     h.app.run("document.units", json!({"units": "in"})).unwrap();
     {
         let d = h.app.dialog.as_mut().unwrap();
-        d.extra.insert("capture".into(), json!(false));
         if let Kind::Move { x, .. } = &mut d.kind {
             *x = "new_gap = 2".into();
         }

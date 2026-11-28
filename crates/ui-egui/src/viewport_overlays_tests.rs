@@ -669,6 +669,7 @@ fn compass_keeps_signed_targets_hover_and_clicks_at_both_scales() {
     for mode in [LayoutMode::Floating, LayoutMode::Docked] {
         for scale in [1.0, 2.0] {
             let mut h = Harness::new();
+            h.app.preferences.navigator_style = crate::prefs::NavigatorStyle::Axes;
             h.call("ui.set", json!({"layout": mode}));
             h.call("ui.prefs", json!({"ui_scale": scale}));
             h.app.preferences.look_at_anim = false;
@@ -1003,12 +1004,13 @@ fn a_hovered_compass_end_turns_white_and_its_letter_takes_the_axis_colour() {
 #[test]
 fn compass_circle_grabs_on_hover_and_the_home_chip_points() {
     let mut h = Harness::new();
+    h.app.preferences.navigator_style = crate::prefs::NavigatorStyle::Axes;
     h.call("ui.set", json!({"layout": "floating"}));
     h.settle();
     let outer = crate::scenario::rect_of("axis_view:outer").unwrap();
     let centre = outer.center() - vec2(0.0, crate::viewport::AXIS_CENTER_LIFT);
-    // A point inside the circle that is clear of every axis end and of the home chip.
-    let probe = centre + vec2(-36.0, 30.0);
+    // A point inside the circle that is clear of the axis ends and controls.
+    let probe = centre + vec2(-45.0, 0.0);
     h.call("ui.move", json!({"x": probe.x, "y": probe.y}));
     h.settle();
     assert_eq!(h.output.cursor_icon, egui::CursorIcon::Grab, "an open hand over the circle");
@@ -3163,4 +3165,37 @@ fn what_an_isolate_hid_shows_see_through_or_as_edges_and_can_be_picked() {
     h.app.run("browser.unisolate", json!({})).unwrap();
     h.app.run("view.isolate_others", json!({"show": "transparent"})).unwrap();
     assert!(crate::viewport::isolate_ghost(&h.app, "B").is_none(), "nothing isolated: nothing ghosted");
+}
+
+#[test]
+fn view_cube_snaps_faces_edges_and_corners_and_reuses_camera_controls() {
+    let mut h = Harness::new();
+    h.call("ui.prefs", json!({"look_at_anim": false, "navigator_fit": false}));
+    h.call("ui.view", json!({"view":"home"}));
+    let home = h.app.cam;
+    let click = |h: &mut Harness, name: &str| {
+        h.step(&json!({"click":{"handle":format!("axis_view:{name}")}})).unwrap();
+        h.settle();
+    };
+    for (target, expected) in [
+        ("z", Vec3::Z),
+        ("x,z", Vec3::X + Vec3::Z),
+        ("x,-y,z", Vec3::X - Vec3::Y + Vec3::Z),
+    ] {
+        click(&mut h, target);
+        assert!(h.app.cam.back().dist(expected.normalized().unwrap()) < 2e-6, "{target}");
+        click(&mut h, "home");
+        assert_eq!((h.app.cam.yaw, h.app.cam.pitch, h.app.cam.roll), (home.yaw, home.pitch, home.roll));
+    }
+    h.call("ui.view", json!({"view":"front"}));
+    click(&mut h, "roll_clockwise");
+    assert!((h.app.cam.roll - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+    click(&mut h, "adjacent_right");
+    assert!(h.app.cam.back().dist(Vec3::Z) < 2e-6, "the screen-right arrow follows the roll");
+    h.call("ui.view", json!({"view":"front"}));
+    let before = h.app.cam.back();
+    let at = crate::scenario::handle_at("axis_view:-y").unwrap();
+    h.call("ui.drag", json!({"x0":at.x,"y0":at.y,"x1":at.x-24.0,"y1":at.y+12.0,"steps":8}));
+    assert!(h.app.cam.back().dist(before) > 0.01);
+    assert!(h.app.viewport.axis_drag.is_none());
 }

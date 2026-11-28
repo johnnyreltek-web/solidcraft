@@ -329,8 +329,6 @@ pub struct TreeState {
     pub cloud_panel: Option<CloudPanel>,
     /// What the Section Analysis dialog's OK made, per plane of the section, for Edit to start from.
     pub section_dialog: Vec<crate::dialogs::SectionDraft>,
-    /// What waits for the Capture Position question: a command id, or [`SAVE`].
-    pub capture_prompt: Option<String>,
     /// The design, undo depth and visibility when the button last went down: a drag over the eyes
     /// merges the steps it made into one (`eye_drag_frame`).
     eye_press: Option<(u64, Arc<Document>, usize, solidcraft_engine::Visibility)>,
@@ -1826,7 +1824,6 @@ pub(crate) fn cancel_content_drag(ctx: &egui::Context, session: u64) {
 
 /// App-owned editor lifecycle; these windows do not depend on any tree being presented.
 pub(crate) fn editors(app: &mut SolveApp, ui: &mut egui::Ui) {
-    crate::browser_prompts::capture_prompt(app, ui.ctx());
     crate::browser_canvas::panel(app, ui.ctx());
     point_clouds::panel(app, ui.ctx());
     crate::sketch_attachment_ui::panel(app, ui.ctx());
@@ -4028,78 +4025,6 @@ pub fn dims_overlay(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewp
         }
     }
     crate::dim_view::set_model_drawn(drawn);
-}
-
-/// The Capture Position question stands for saving.
-pub const SAVE: &str = "__save";
-
-/// It stands for Save As (`__save_as:<extension>:<name>`), which needs the question as Save
-/// does: a file can't hold a move not captured yet (#9736).
-const SAVE_AS: &str = "__save_as:";
-
-/// It stands for the browser build's Download design.
-pub const DOWNLOAD: &str = "__download";
-
-/// The question standing for Save As under `name` with `extension`.
-pub fn save_as_question(name: &str, extension: &str) -> String {
-    format!("{SAVE_AS}{extension}:{name}")
-}
-
-/// Does starting `what` (a command id or [`SAVE`]) need the Capture Position question first?
-/// Yes while components were moved without capturing their positions, except for the commands
-/// that capture, revert or keep moving.
-pub fn needs_capture(app: &SolveApp, what: &str) -> bool {
-    app.session.has_uncaptured_positions()
-        && !matches!(
-            what,
-            "component.capture_position"
-                | "component.revert_position"
-                | "occurrence.move"
-                | "occurrence.align"
-                | "occurrence.drag"
-                | "joint.drive"
-                | "joint.reach"
-                | "joint.gear"
-                | "joint.screw"
-                | "joint.rack_pinion"
-                | "motion.study"
-                | "edit.undo"
-                | "edit.redo"
-        )
-        && app.tree.capture_prompt.is_none()
-}
-
-/// Answer the Capture Position question: `capture`, `revert` or `cancel`. The waiting command
-/// (or save) then goes ahead, unless cancelled.
-pub fn answer_capture(app: &mut SolveApp, action: &str) -> Result<(), String> {
-    let Some(what) = app.tree.capture_prompt.clone() else { return Err("no Capture Position question is open".into()) };
-    match action {
-        "capture" => drop(app.run("component.capture_position", json!({}))),
-        "revert" => drop(app.run("component.revert_position", json!({}))),
-        "cancel" => {
-            app.tree.capture_prompt = None;
-            // A tab waiting to close after the save stays open (#9736).
-            crate::documents::saved_for_close(app);
-            return Ok(());
-        }
-        other => return Err(format!("unknown answer `{other}` (capture, revert, cancel)")),
-    }
-    app.tree.capture_prompt = None;
-    if what == SAVE {
-        crate::toolbar::save(app);
-    } else if let Some((extension, name)) = what.strip_prefix(SAVE_AS).and_then(|rest| rest.split_once(':')) {
-        crate::toolbar::save_as_named(app, name, extension);
-    } else if what == DOWNLOAD {
-        crate::toolbar::download_design(app);
-    } else {
-        app.start(&what);
-    }
-    // A save that finished here (no thread, or nothing to write) answers a tab waiting to close,
-    // as the "save changes?" answer does; one under way answers when it ends.
-    if app.saving.is_none() && !app.file_picker_busy() {
-        crate::documents::saved_for_close(app);
-    }
-    Ok(())
 }
 
 /// The names the Bodies folder lists at the top level, for tests.

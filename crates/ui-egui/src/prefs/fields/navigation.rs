@@ -72,7 +72,7 @@ macro_rules! navigation_preferences {
             /// The custom view gizmo has the Home button beside it.
             navigator_home: bool = true, PAGE_NAVIGATION;
             /// View orientation widget: original signed axes (default) or a custom body.
-            navigator_style: NavigatorStyle = NavigatorStyle::default(), PAGE_NAVIGATION;
+            navigator_style: NavigatorStyle = NavigatorStyle::Cube, PAGE_NAVIGATION;
             /// The custom view gizmo's colours: the theme's (themed) or the body's own (modeled).
             navigator_texture: NavigatorTexture = NavigatorTexture::default(), PAGE_NAVIGATION;
             /// Show the axes navigator's half-turn button; disabling it restores the previous layout.

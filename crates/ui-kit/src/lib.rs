@@ -25,6 +25,7 @@ pub mod theme_options;
 pub mod tint;
 pub mod toast;
 pub mod view_compass;
+pub mod view_cube;
 pub mod view_layout_menu;
 pub mod window_chrome;
 pub mod window_options_menu;

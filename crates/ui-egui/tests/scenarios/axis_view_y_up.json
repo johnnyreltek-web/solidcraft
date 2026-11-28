@@ -1,4 +1,5 @@
 [
+  {"call": "ui.prefs", "params": {"navigator_style": "axes"}},
   {
     "note": "Axis labels are world X/Y/Z; with Y up, Y chooses top and Z chooses front."
   },

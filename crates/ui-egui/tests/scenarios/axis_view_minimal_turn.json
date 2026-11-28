@@ -1,4 +1,5 @@
 [
+  {"call": "ui.prefs", "params": {"navigator_style": "axes"}},
   {
     "note": "Top/bottom axis clicks preserve the nearest square heading in each up frame."
   },

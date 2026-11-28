@@ -1,6 +1,6 @@
 [
  {
-  "note": "Moving a component with Move/Copy (its M shortcut) carries its sketches, and a sketch on a body face follows the body (#3580). OK captures: Capture All Positions is ticked at first."
+  "note": "Moving a component with Move/Copy (its M shortcut) carries its sketches, and a sketch on a body face follows the body (#3580). OK updates the component placement directly."
  },
  {
   "start": "component.create"

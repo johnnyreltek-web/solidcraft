@@ -718,16 +718,19 @@ pub enum NavigatorStyle {
     /// Also what a navigator this version doesn't know reads as (`lenient`).
     #[default]
     Axes,
+    #[serde(rename = "view_cube")]
+    Cube,
     /// A body of the user's choice ([`crate::view_gizmo`]); the signed axes until one is chosen.
     Custom,
 }
 
 impl NavigatorStyle {
-    pub const ALL: [Self; 2] = [Self::Axes, Self::Custom];
+    pub const ALL: [Self; 3] = [Self::Axes, Self::Cube, Self::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Axes => "Signed axes",
+            Self::Cube => "View cube",
             Self::Custom => "Custom",
         }
     }
@@ -4196,7 +4199,9 @@ pub fn lenient(saved: &serde_json::Value) -> Prefs {
             let old = o.insert(k.clone(), v.clone());
             if serde_json::from_value::<Prefs>(serde_json::Value::Object(o.clone())).is_err() {
                 log::warn!("preferences: `{k}` is not understood by this version; using its default");
-                if let Some(old) = old {
+                if k == "navigator_style" {
+                    o.insert(k.clone(), serde_json::json!(NavigatorStyle::default()));
+                } else if let Some(old) = old {
                     o.insert(k.clone(), old);
                 } else {
                     o.remove(k);
@@ -11434,13 +11439,13 @@ mod tests {
         assert!(control(&mut h.app, &json!({"navigator_style":"zigzag"})).is_err());
         assert_eq!(h.app.preferences, before);
         assert!(h.app.run("view.navigator", json!({"style":"zigzag"})).is_err());
-        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Cube);
     }
 
     #[test]
     fn navigator_picker_preserves_axes_and_follows_preferences_transactions() {
         let old: Prefs = serde_json::from_value(json!({"nav":"solidworks"})).unwrap();
-        assert_eq!(old.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(old.navigator_style, NavigatorStyle::Cube);
         let mut h = crate::scenario::Harness::new();
         assert!(crate::scenario::handle_at("axis_view:z").is_some());
         let camera = h.app.cam;
@@ -11457,16 +11462,16 @@ mod tests {
         assert_eq!(h.app.session.doc.to_json(), design);
         let mut restored = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         restored.load_prefs(&h.app.prefs());
-        assert_eq!(restored.preferences.navigator_style, NavigatorStyle::Axes, "a change that was not applied is not saved (#9730)");
+        assert_eq!(restored.preferences.navigator_style, NavigatorStyle::Cube, "a change that was not applied is not saved (#9730)");
         let before = h.app.preferences.clone();
         assert!(control(&mut h.app, &json!({"navigator_style":"unknown", "nav":"solidworks"})).is_err());
         assert_eq!(h.app.preferences, before, "invalid settings must fail atomically");
         h.call("ui.prefs", json!({"button":"cancel"}));
-        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Cube);
         h.call("ui.prefs", json!({"open":"Navigation","navigator_style":"custom"}));
         h.call("ui.prefs", json!({"button":"apply"}));
         h.call("ui.prefs", json!({"button":"defaults"}));
-        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Cube);
         h.call("ui.prefs", json!({"button":"cancel"}));
         assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Custom);
         h.call("ui.prefs", json!({"navigator_style":"axes", "look_at_anim":false}));
@@ -11490,10 +11495,10 @@ mod tests {
         let camera = h.app.cam;
         let nav = h.app.preferences.nav.clone();
         let hint = "Close Preferences, right-click the navigator and choose Custom. Pick a body in the view to use it as the navigator.";
-        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Cube);
         h.call("ui.prefs", json!({"open": "Navigation"}));
         super::reveal_preference(&mut h, "prefs:navigator");
-        assert!(h.widget(hint).is_none(), "Axes needs no custom body");
+        assert!(h.widget(hint).is_none(), "The cube needs no custom body");
         let custom = crate::scenario::rect_of("prefs:navigator:Custom").unwrap().center();
         h.call("ui.click", json!({"x": custom.x, "y": custom.y}));
         assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Custom);
@@ -11513,7 +11518,7 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), history);
         assert!(!h.app.session.is_dirty());
         h.call("ui.prefs", json!({"button": "cancel"}));
-        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes);
+        assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Cube);
 
         // The hinted route remains reachable while Custom has no body and shows axes.
         h.call("ui.prefs", json!({"open": "Navigation", "navigator_style": "custom"}));

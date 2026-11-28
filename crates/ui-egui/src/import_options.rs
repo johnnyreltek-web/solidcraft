@@ -262,7 +262,7 @@ pub fn ask(app: &mut SolveApp, path: &str, insert: bool) -> bool {
 /// asked.
 fn request(app: &SolveApp, ask: &Ask) -> file_load::Request {
     let kind = if ask.insert { file_load::Kind::Insert } else { file_load::Kind::Open };
-    let mut request = file_load::Request::new(&ask.path, kind);
+    let mut request = file_load::Request::interactive(&ask.path, kind);
     request.options = ask.values.params_now(&ask.path, &file_load::preferred_options(app, &ask.path));
     request.tab = ask.tab;
     request
@@ -546,6 +546,8 @@ mod tests {
         h.settle();
         assert!(h.app.import_options.is_none(), "Enter closed the dialog");
         assert_eq!(h.app.session.doc.features.len(), 1, "Enter imported the file");
+        let occurrence = h.app.session.doc.occurrences.first().expect("STEP imported as a component");
+        assert_eq!(crate::dialogs_move::moving(&h.app), Some(vec![occurrence.id]), "placement selects the imported component");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -635,7 +637,8 @@ mod tests {
             let mut answer = None;
             for _ in 0..2000 {
                 h.frames(1);
-                assert!(h.app.import_options.is_none(), "{command} from the control channel opened the dialog");
+                assert!(h.app.import_options.is_none(), "{command} from the control channel opened import options");
+                assert!(h.app.dialog.is_none(), "{command} from the control channel opened placement");
                 answer = reply.try_recv().ok();
                 if answer.is_some() {
                     break;

@@ -41,7 +41,7 @@
 //! - `ui.help {item?: about|updates|shortcuts|report}`: the Help menu; returns the version and diagnostics
 //! - `ui.prefs {...}`: the preferences (default_units, default_projection, nav, zoom_reverse,
 //!   orbit_around, msaa, length_decimals, angle_decimals); returns them all
-//! - `ui.capture {action?: capture|revert|cancel}`: the Capture Position question
+//! - `ui.capture`: inspect pending moves
 //! - `ui.recover {action?: recover|discard|later, id?}`: the "Recover unsaved design?" prompt
 //! - `ui.agent_cursor {show?, speed?: 1–5 (times) | "instant", follow_camera?}`: the agent cursor
 //!   (#35); while it is shown, `engine.execute` first glides to the command's button and picks
@@ -879,11 +879,8 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value) ->
         "ui.shortcut" => with(p, |q| ui_shortcut(app, q)),
         "ui.browser" => ui_browser(app),
         "ui.capture" => with(p, |q: params::Action| match q.action {
-            Some(a) => match crate::browser::answer_capture(app, &a) {
-                Ok(()) => ok(json!({"pending_moves": app.session.pending_moves.len()})),
-                Err(e) => err(e),
-            },
-            None => ok(json!({"question": app.tree.capture_prompt, "pending_moves": app.session.pending_moves.len()})),
+            Some(_) => err("no Capture Position question is open"),
+            None => ok(json!({"question": null, "pending_moves": app.session.pending_moves.len()})),
         }),
         "ui.recover" => match p.get("action").and_then(Value::as_str) {
             Some(_) if p.get("id").is_some_and(|v| !v.is_string()) => err("`id` must be a string (a design's `id` from `ui.inspect`'s `dialog`)"),
@@ -1201,7 +1198,7 @@ fn ui_file(app: &mut SolveApp, q: params::File) -> Outcome {
     // A control call never meets the unit dialog an STL or OBJ file asks a person: it names
     // `units` itself, or the file is in millimetres.
     let kind = if q.insert { crate::file_load::Kind::Insert } else { crate::file_load::Kind::Open };
-    let mut request = crate::file_load::Request::new(&q.path, kind);
+    let mut request = crate::file_load::Request::interactive(&q.path, kind);
     if let Some(units) = q.units {
         request.options.insert("units".into(), units);
     }
@@ -1430,9 +1427,6 @@ fn ui_start(app: &mut SolveApp, q: params::Start) -> Outcome {
         };
         crate::dialogs_motion::preset(&app.session, k, &params)
     } else {
-        if app.tree.capture_prompt.is_some() {
-            return err("Drive Joints waits for the Capture Position question (ui.capture)");
-        }
         let Some(crate::dialogs::Kind::Assembly(k)) = app.dialog.as_mut().map(|d| &mut d.kind) else {
             let why = app.status.as_ref().filter(|s| s.2).map(|s| s.0.clone());
             return err(why.unwrap_or_else(|| "Drive Joints did not open".into()));
