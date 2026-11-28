@@ -3192,7 +3192,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
     }
     // Undo and Redo take back an open dialog's last handle drag first, also with the keyboard
     // in that dialog's value box (#22838).
-    if !popup_owner && !inline_editor && !chat_owner && crate::dialog_drag_undo::keys(app, ctx) {
+    if !crate::quick_menu::editor_in_window(app) && !popup_owner && !inline_editor && !chat_owner && crate::dialog_drag_undo::keys(app, ctx) {
         return;
     }
     if crate::quick_menu::editor_in_window(app)
