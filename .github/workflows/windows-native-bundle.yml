@@ -1,0 +1,87 @@
+name: Windows combined native build
+on:
+  push:
+    branches: ['codex/windows-native-builder-20261128']
+    paths: ['.github/workflows/windows-native-bundle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NATIVE_COMMIT: c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - name: Record runner CPU and memory
+        run: |
+          $processors = Get-CimInstance Win32_Processor
+          $os = Get-CimInstance Win32_OperatingSystem
+          [ordered]@{
+            runner = $env:RUNNER_NAME
+            image = $env:ImageOS
+            logical_processors = ($processors | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+            total_memory_gib = [Math]::Round($os.TotalVisibleMemorySize / 1MB, 2)
+            free_memory_gib = [Math]::Round($os.FreePhysicalMemory / 1MB, 2)
+          } | ConvertTo-Json
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: johnnyreltek-web/solidcraft
+          ref: c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+          path: native
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: native -> target
+          key: windows-all-mods-ci
+          cache-on-failure: true
+      - name: Build GUI
+        working-directory: native
+        run: |
+          cargo build --locked --profile ci --target x86_64-pc-windows-msvc -j 3 -p solidcraft
+          if ($LASTEXITCODE) { throw 'GUI build failed' }
+      - name: Build CLI separately
+        working-directory: native
+        run: |
+          cargo build --locked --profile ci --target x86_64-pc-windows-msvc -j 3 -p solidcraft-cli
+          if ($LASTEXITCODE) { throw 'CLI build failed' }
+      - name: Stage and verify paired executables
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item native/target/x86_64-pc-windows-msvc/ci/solidcraft.exe out/
+          Copy-Item native/target/x86_64-pc-windows-msvc/ci/solidcraft-cli.exe out/
+          Copy-Item native/LICENSE-MIT,native/LICENSE-APACHE,native/NOTICE,native/THIRD-PARTY-LICENSES.txt out/
+          [ordered]@{
+            repository = 'johnnyreltek-web/solidcraft'
+            commit = $env:NATIVE_COMMIT
+            branch = 'codex/windows-all-mods-20261128'
+            app_version = '0.50.0'
+            bundle_version = '2026.11.28.1'
+            architecture = 'x64'
+          } | ConvertTo-Json | Set-Content out/source.json
+          & ./out/solidcraft-cli.exe --version
+          if ($LASTEXITCODE) { throw 'CLI runtime check failed' }
+          & ./native/packaging/windows/check-icon.ps1 -Path ./out/solidcraft.exe
+          if ($LASTEXITCODE) { throw 'App icon check failed' }
+          foreach ($file in 'solidcraft.exe','solidcraft-cli.exe') {
+            $b = [IO.File]::ReadAllBytes((Resolve-Path "out/$file"))
+            $pe = [BitConverter]::ToInt32($b,0x3C)
+            if ([BitConverter]::ToUInt16($b,$pe+4) -ne 0x8664) { throw 'Expected x64 PE' }
+            $expected = if ($file -eq 'solidcraft.exe') { 2 } else { 3 }
+            if ([BitConverter]::ToUInt16($b,$pe+0x5C) -ne $expected) { throw 'Wrong PE subsystem' }
+          }
+          Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | Select-Object Hash,@{n='File';e={Split-Path $_.Path -Leaf}} | ConvertTo-Json | Set-Content out/hashes.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-native-c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+          path: out/
+          retention-days: 30
+          compression-level: 1
+          if-no-files-found: error
