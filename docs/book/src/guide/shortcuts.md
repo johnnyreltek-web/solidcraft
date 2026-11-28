@@ -87,7 +87,10 @@ Press **S** over the view for the quick menu. Sketch editing uses the Sketch lis
 component with child occurrences uses Assembly; an active leaf component uses Part. At the
 root, the Assemble tab also selects the Assembly list. Drawing and Render use command search.
 Choose **Customize Quick Menu…**, select a context, then click a command below the filter to
-add it. **Up**, **Down** and **Remove** edit the order and contents. **Restore defaults for this
+add it. Rows show the same command icons and shortcuts as the menu. Drag a row by its grip,
+icon or label to reorder it; the insertion line shows the drop position, and holding near the
+list edge scrolls. Drop outside the list or press Escape to cancel a drag. **Up**, **Down**
+and **Remove** also edit the order and contents. **Restore defaults for this
 menu** resets only the selected context. Changes save automatically in application settings,
 independently of the design and of search favorites. Escape closes the menu before cancelling
 the tool underneath it.

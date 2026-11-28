@@ -368,3 +368,117 @@ fn escape_closes_customization_without_cancelling_a_feature_dialog() {
         assert!(h.app.dialog.is_some(), "customization owns Escape with viewport status {modern}");
     }
 }
+
+#[test]
+fn dragging_quick_menu_rows_reorders_each_context_and_persists_without_editing_the_design() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    customize(&mut h.app);
+    let before = h.app.session.doc.to_json();
+    let undo = h.app.session.undo.len();
+    for context in Context::ALL {
+        let original: Vec<String> = context.defaults().iter().take(4).map(|id| (*id).into()).collect();
+        h.app.quick_menu.custom.insert(context.key().into(), original.clone());
+        h.app.quick_menu.context = context;
+        h.frames(3);
+        let source = format!("quick_menu:drag:{}", original[0]);
+        let target = format!("quick_menu:drag:{}", original[3]);
+        h.step(&json!({"drag":[{"handle":source},{"handle":target}],"steps":12})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.quick_menu.tools(context), [original[1].clone(), original[2].clone(), original[3].clone(), original[0].clone()]);
+        let top = crate::scenario::rect_of(&format!("quick_menu:drag:{}", original[1])).unwrap();
+        h.step(&json!({"drag":[{"handle":source},[top.center().x,top.top()+1.0]],"steps":12})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.quick_menu.tools(context), original, "last can move to first");
+        h.step(&json!({"drag":[{"handle":source},[5,5]],"steps":12})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.quick_menu.tools(context), original, "dropping outside never removes the command");
+        assert!(!egui::DragAndDrop::has_payload_of_type::<EditorDrag>(&h.ctx));
+    }
+    let mut restored = Config::default();
+    restored.load(&h.app.quick_menu.prefs());
+    assert_eq!(restored.custom, h.app.quick_menu.custom);
+    assert_eq!(h.app.session.doc.to_json(), before);
+    assert_eq!(h.app.session.undo.len(), undo);
+}
+
+#[test]
+fn quick_menu_drag_cancels_on_escape_and_rejects_stale_or_other_context_payloads() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    customize(&mut h.app);
+    h.frames(3);
+    let original = h.app.quick_menu.tools(Context::Part);
+    for cancel in ["escape", "context", "stale", "owner"] {
+        let mut drag =
+            EditorDrag { context: Context::Part, owner: h.app.quick_menu.editor_owner, command: original[0].clone(), original: original.clone() };
+        match cancel {
+            "context" => drag.context = Context::Sketch,
+            "stale" => drag.original.reverse(),
+            "owner" => drag.owner += 1,
+            _ => {}
+        }
+        egui::DragAndDrop::set_payload(&h.ctx, drag);
+        if cancel == "escape" {
+            h.step(&json!({"key":"Escape"})).unwrap();
+        } else {
+            h.frames(2);
+        }
+        assert!(!egui::DragAndDrop::has_payload_of_type::<EditorDrag>(&h.ctx), "{cancel}");
+        assert_eq!(h.app.quick_menu.tools(Context::Part), original, "{cancel}");
+    }
+}
+
+#[test]
+fn quick_menu_drag_same_gap_is_noop_and_editor_items_match_popup_icons_and_shortcuts() {
+    let mut h = crate::scenario::Harness::new();
+    let mut list = vec!["solid.extrude".into(), "solid.fillet".into(), "inspect.measure".into()];
+    let original = list.clone();
+    assert!(!move_to_gap(&mut list, "solid.fillet", 1));
+    assert!(!move_to_gap(&mut list, "solid.fillet", 2));
+    assert!(!move_to_gap(&mut list, "missing", 0));
+    assert_eq!(list, original);
+    h.app.quick_menu.custom.insert("part".into(), list);
+    assert_eq!(h.call("ui.shortcut", json!({"command":"solid.extrude","key":"Ctrl+Shift+E","replace":true}))["ok"], true);
+    for item in custom_items(&h.app).into_iter().filter(|item| original.contains(&item.id)) {
+        let editor = command_item(&h.app, &item.id);
+        assert_eq!(editor.icon.to_string(), item.icon.to_string());
+        assert!(!editor.icon.is_empty());
+        assert_eq!(editor.label, item.label);
+        assert_eq!(editor.shortcut, item.shortcut);
+    }
+    assert!(!command_item(&h.app, "solid.extrude").shortcut.is_empty());
+}
+
+#[test]
+fn quick_menu_drag_scrolls_to_the_end_of_a_long_list() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    let mut original: Vec<String> = Context::Part.defaults().iter().map(|id| (*id).into()).collect();
+    original.extend(["inspect.measure", "solid.box", "solid.cylinder", "solid.sphere"].map(String::from));
+    h.app.quick_menu.custom.insert("part".into(), original.clone());
+    customize(&mut h.app);
+    h.frames(3);
+    let from = crate::scenario::handle_at("quick_menu:drag:sketch.create").unwrap();
+    let bottom = crate::scenario::rect_of("quick_menu:drag:solid.shell").unwrap();
+    let to = egui::pos2(from.x, bottom.bottom() - 1.0);
+    h.frame_with(vec![
+        egui::Event::PointerMoved(from),
+        egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+    ]);
+    h.frame_with(vec![egui::Event::PointerMoved(from + egui::vec2(0.0, 12.0))]);
+    h.frame_with(vec![egui::Event::PointerMoved(to)]);
+    h.frames(90);
+    assert!(egui::DragAndDrop::has_payload_of_type::<EditorDrag>(&h.ctx));
+    let last = crate::scenario::rect_of("quick_menu:drag:solid.sphere").unwrap();
+    assert!(last.is_positive(), "last row becomes visible while holding near the edge");
+    let to = egui::pos2(last.center().x, last.bottom() - 1.0);
+    h.frame_with(vec![
+        egui::Event::PointerMoved(to),
+        egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ]);
+    h.frames(2);
+    let mut expected = original[1..].to_vec();
+    expected.push(original[0].clone());
+    assert_eq!(h.app.quick_menu.tools(Context::Part), expected);
+}

@@ -421,6 +421,18 @@ fn requested_menu_icons_have_artwork_and_match_manifest() {
     }
     h.call("ui.status_fixture", json!({"preset":"off"}));
     collect(&mut h, "initial browser and timeline", &mut requested);
+    h.step(&json!({"move":[600,400]})).unwrap();
+    h.step(&json!({"key":"S"})).unwrap();
+    h.frames(3);
+    collect(&mut h, "quick menu", &mut requested);
+    assert_eq!(h.call("ui.menuPick", json!({"item":"ui.quickMenuCustomize"}))["ok"], true);
+    for context in ["sketch", "part", "assembly"] {
+        click(&mut h, &format!("quick_menu:context:{context}"));
+        h.frames(3);
+        collect(&mut h, &format!("quick menu editor {context}"), &mut requested);
+    }
+    escape(&mut h);
+
     // The Browser's search field in its header, with its kind filter (#1634).
     click(&mut h, "browser:magnifier");
     h.frames(3);
