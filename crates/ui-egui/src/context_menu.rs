@@ -1463,7 +1463,7 @@ fn link_items(app: &SolveApp, index: usize) -> Vec<Item> {
 
 fn transparency_item(app: &SolveApp, path: &[u64]) -> Item {
     let transparent = app.session.visibility.transparent_occurrences.iter().any(|existing| existing == path);
-    act("browser.visibility", if transparent { "Make Opaque" } else { "Make Transparent" }, "appearance")
+    act("browser.visibility", app.tr(if transparent { "ui.component_make_opaque" } else { "ui.component_make_transparent" }), "appearance")
         .with(json!({"paths": [path], "visible": true, "transparent": !transparent}))
 }
 

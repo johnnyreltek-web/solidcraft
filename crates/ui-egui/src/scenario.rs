@@ -176,6 +176,8 @@ impl Harness {
         // Test-owned reuse store: never the developer's per-user data folder.
         solidcraft_engine::use_import_cache_dir(std::env::temp_dir().join(format!("solidcraft-scenario-imports-{}", std::process::id())));
         solidcraft_ui_text::pin_system_language();
+        // Isolate before the first UI frame discovers installed plugins and their panels.
+        // A developer's personal library must never change a scenario's menus or viewport.
         let dir = scratch_dir();
         let mut session = Session::default();
         session.plugin_state.plugins_dir = Some(dir.join("plugins"));
