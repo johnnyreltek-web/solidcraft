@@ -5,5 +5,54 @@
     "ui.view_cube_left": "View the face to the left",
     "ui.view_cube_right": "View the face to the right",
     "ui.view_cube_up": "View the face above"
+  },
+  "ar": {
+    "ui.view_cube": "مكعب العرض",
+    "ui.view_cube_down": "عرض الوجه السفلي",
+    "ui.view_cube_left": "عرض الوجه الأيسر",
+    "ui.view_cube_right": "عرض الوجه الأيمن",
+    "ui.view_cube_up": "عرض الوجه العلوي"
+  },
+  "he": {
+    "ui.view_cube": "קוביית תצוגה",
+    "ui.view_cube_down": "הצגת הפאה שמתחת",
+    "ui.view_cube_left": "הצגת הפאה שמשמאל",
+    "ui.view_cube_right": "הצגת הפאה שמימין",
+    "ui.view_cube_up": "הצגת הפאה שמעל"
+  },
+  "ja": {
+    "ui.view_cube": "ビューキューブ",
+    "ui.view_cube_down": "下側の面を表示",
+    "ui.view_cube_left": "左側の面を表示",
+    "ui.view_cube_right": "右側の面を表示",
+    "ui.view_cube_up": "上側の面を表示"
+  },
+  "vi": {
+    "ui.view_cube": "Khối định hướng",
+    "ui.view_cube_down": "Xem mặt bên dưới",
+    "ui.view_cube_left": "Xem mặt bên trái",
+    "ui.view_cube_right": "Xem mặt bên phải",
+    "ui.view_cube_up": "Xem mặt bên trên"
+  },
+  "zh": {
+    "ui.view_cube": "视图立方体",
+    "ui.view_cube_down": "查看下方的面",
+    "ui.view_cube_left": "查看左侧的面",
+    "ui.view_cube_right": "查看右侧的面",
+    "ui.view_cube_up": "查看上方的面"
+  },
+  "de": {
+    "ui.view_cube": "Ansichtswürfel",
+    "ui.view_cube_down": "Untere Fläche anzeigen",
+    "ui.view_cube_left": "Linke Fläche anzeigen",
+    "ui.view_cube_right": "Rechte Fläche anzeigen",
+    "ui.view_cube_up": "Obere Fläche anzeigen"
+  },
+  "ko": {
+    "ui.view_cube": "뷰 큐브",
+    "ui.view_cube_down": "아래쪽 면 보기",
+    "ui.view_cube_left": "왼쪽 면 보기",
+    "ui.view_cube_right": "오른쪽 면 보기",
+    "ui.view_cube_up": "위쪽 면 보기"
   }
 }
