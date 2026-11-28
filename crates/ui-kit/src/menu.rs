@@ -552,7 +552,7 @@ impl<'a> MenuItem<'a> {
     }
 
     /// Taller file picker row with the name above its saved-file detail.
-    pub fn show_file(&self, ui: &mut Ui, art: Option<(TextureId, Vec2)>) -> Response {
+    pub fn show_file(&self, ui: &mut Ui, art: Option<crate::PreviewArt>) -> Response {
         let t = Tokens::get();
         let height = Self::file_row_height();
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), if self.enabled { Sense::click() } else { Sense::hover() });
@@ -566,10 +566,8 @@ impl<'a> MenuItem<'a> {
             painter.rect_filled(rect, t.control_radius, t.accent_soft);
         }
         let preview = Rect::from_min_size(rect.min + vec2(t.space_8, t.space_4), vec2(t.space_24 * 4.0, height - t.space_8));
-        if let Some((texture, size)) = art.filter(|(_, size)| size.is_finite() && size.x > 0.0 && size.y > 0.0) {
-            let scale = (preview.width() / size.x).min(preview.height() / size.y);
-            let target = Rect::from_center_size(preview.center(), size * scale);
-            painter.image(texture, target, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), t.file_image_tint);
+        if art.is_some() {
+            crate::file_preview(ui, response.id, preview, art, false, if enabled { 1.0 } else { 0.4 });
         } else {
             let icon = Rect::from_center_size(preview.center(), Vec2::splat(t.space_24));
             self.icon.paint_plain(&painter, icon, 1.0);

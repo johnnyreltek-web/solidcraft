@@ -101,6 +101,11 @@ SolidCraft changes to egui and eframe:
   once. The control channel (#743) serves a request with it without waiting for the compositor's
   next frame: on Wayland a window that gets no frames (off-screen, on another workspace) otherwise
   stalled each request for up to a second. Normal redraws still paint.
+- `crates/egui/src/viewport.rs`, `crates/egui-winit/src/lib.rs`, `winit/src/platform/macos.rs`,
+  `winit/src/platform_impl/macos/window_delegate.rs`: `ViewportCommand::TitlebarButtonsHidden(bool)`
+  hides or shows the traffic lights of an open macOS window (winit's `with_titlebar_buttons_hidden`
+  only worked at creation, and changing it by recreating the window loses the native frame). No
+  effect on other systems.
 
 - `crates/egui/src/data/input/pointer_button.rs`, `crates/egui-winit/src/lib.rs`,
   `crates/eframe/src/web/input.rs`: mice with more than five buttons. `PointerButton` has
@@ -126,22 +131,10 @@ separate copy at `vendor/egui-wgpu` before egui was vendored as a whole):
 - `src/lib.rs`: use 1x MSAA on the selected OpenGL adapter before creating pipelines,
   exposing the effective sample count so host paint callbacks can match it.
 - `src/winit.rs`: use that same effective count for depth and resolve attachments.
-- `src/renderer.rs`: when the GPU refuses a staging buffer for a frame's meshes (device lost
-  or out of memory), log a warning and draw nothing that frame instead of panicking (#1469).
 - Other backends retain requested MSAA, without another adapter or device probe.
 - `src/lib.rs`: clamp MSAA to the largest sample count the device supports for the surface and
   depth formats (`supported_msaa_samples`, `RenderState::msaa_supported`): a saved 8x on a
   device without it failed pipeline validation, a panic at start.
-- `src/setup.rs`: the default device requests `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` when
-  the adapter has it, so 2x and 8x work where the adapter supports them (WebGPU only
-  guarantees 1x and 4x).
-- `src/setup.rs`: the default device asks for the adapter's largest 2D texture (at least 8192)
-  instead of exactly 8192.
-- `src/setup.rs`: the default device never asks for a limit the adapter does not offer
-  (`or_worse_values_from(adapter.limits())`). Older drivers (Mesa 20.3 on Debian 11) report
-  fewer than wgpu's defaults, such as 2 colour attachments instead of 8, and asking for the
-  defaults refused the device, so no window opened. An adapter at or above the defaults gets
-  the same request as before.
 - `src/lib.rs`, `src/winit.rs`: `set_startup_hook` is told before each step of getting the
   device and the window's surface up (instance, surface, adapter request, the chosen adapter,
   device, renderer, surface configure, first present), so the app's crash journal can say which
@@ -152,22 +145,6 @@ separate copy at `vendor/egui-wgpu` before egui was vendored as a whole):
   an unsupported surface no longer unwrap.
 - `src/winit.rs`: acquire a drawable before preparing paint callbacks, so a skipped
   surface frame cannot discard initialization commands for cached viewport meshes.
-- `src/lib.rs`, `src/winit.rs`: surfaces are configured under `capture_errors` (error scopes):
-  a configuration the device refuses (D3D12 "Failed to wait for GPU to come idle before
-  reconfiguring the Surface", #1935) is logged, the frame is skipped and the configure is tried
-  again, instead of the device's uncaptured-error handler panicking. A streak of refusals warns
-  once (debug after), waits 16 ms doubling up to 1 s between tries and recreates the surface
-  every `SURFACE_RECREATE_AFTER` refusals (`ConfigureRetry`). Each surface keeps the deadline of
-  its next try: until it is due, no configure or recreate happens, whether the repaint comes
-  from input, an animation, a resize (its size is kept for the retry) or an outdated surface,
-  and the frame is skipped with a repaint asked for when it is due. The streak and the deadline
-  survive a recreate; a configure the device takes ends the streak, a recreate it asked for
-  included. A recreate for a lost surface goes ahead as before.
-- `src/lib.rs`, `src/winit.rs`: a window other than the main one (an immediate viewport, drawn
-  and presented inside the main window's frame) is configured with Mailbox, else Immediate,
-  when the configured mode waits for vsync and the surface offers one (`viewport_present_mode`).
-  Waiting on both surfaces in one frame halved the frame rate, and on Wayland a window the
-  compositor wasn't showing stalled the main window behind its present.
 - `src/lib.rs`, `src/winit.rs`: the device's lost callback marks `RenderState::device_lost`
   (`DeviceLost`), and the painter draws nothing on a lost device. Before a frame's uploads it
   submits a command buffer holding a debug marker (`DeviceLost::probe`), so a device the
@@ -177,19 +154,6 @@ separate copy at `vendor/egui-wgpu` before egui was vendored as a whole):
   A reset that lands after the probe is still met by a queue write or the present: the painter
   runs the frame under `DeviceLost::survive`, which takes that panic for the loss once the probe
   then finds the device lost, and lets any other panic carry on (#10240).
-- `src/lib.rs`, `src/winit.rs`: a surface configure that meets a lost device is not taken as
-  configured (`configure_captured`): wgpu reports device-loss errors to no error scope, and on
-  D3D12 a driver reset found by the configure has already dropped the surface's configuration.
-  The next acquire failed with "Surface is not configured for presentation" and the device's
-  default handler panicked (#7007). An unsupported surface is a refused configure too. The
-  acquire runs under `capture_errors`, and the `Validation` status it then returns reconfigures
-  the surface instead of skipping every later frame.
-- `src/lib.rs`, `src/winit.rs`: the painter holds an acquired frame as `AcquiredFrame`, which
-  destroys a second handle to the frame's texture once the frame is presented or dropped. On a
-  lost device wgpu's present and discard keep the frame's image in the surface, and dropping
-  the surface (the window closing for the restart) then panicked in wgpu-hal ("Trying to
-  destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture", #7148); the
-  destroy takes the image back whatever the device's state.
 - `src/lib.rs`: creation of the egui renderer uses validation, internal and out-of-memory
   error scopes, awaiting every result before returning it. A refused UI pipeline (D3D12
   `egui_pipeline` shader compilation, #6648) returns `WgpuError::CreateRendererError` through
@@ -314,3 +278,29 @@ SolidCraft changes:
   Ctrl/Shift/Alt from another application otherwise saw stale `GetKeyState == 0` until the
   modifier was released and pressed again (#20352). Test:
   `effective_modifiers_tracks_unfocused_and_inherited_keys` (Windows).
+- `src/window.rs` (`WindowAttributes::with_owned_by`), `src/platform_impl/windows/window.rs`,
+  `linux/x11/window.rs`, `linux/wayland/window/mod.rs`, `macos/window_delegate.rs`, `macos/window.rs`:
+  a top-level window can name a live owner (#20252). Windows gives it a Win32 owner, X11 a
+  transient hint and Wayland an XDG toplevel parent. On macOS the owner keeps a list of the windows
+  it owns and puts them right above itself whenever it becomes the key window
+  (`raise_owned_windows`), which is what an owner does there: they come forward with it. When
+  it is minimized it takes them off the screen, and it brings those back when it is restored
+  (`hide_owned_windows`, `show_owned_windows`). When it moves, they move by what its top left
+  corner moved, as a child window does (`move_owned_windows`). While it is full screen they are
+  full-screen auxiliary windows that move to the active space, so they show in its space above
+  it and raising them does not leave that space; one on another screen stays there
+  (`owned_windows_join_full_screen`, undone by `owned_windows_leave_full_screen`). They are not AppKit child
+  windows. A child window is kept on its parent's screen, so one dragged to another screen
+  jumped back when the drag ended, and one opened on another screen did not come forward with
+  its parent (#22313). A window with an explicit parent
+  (`WindowAttributes::with_parent_window`) is a child window as in winit.
+
+## occt-capi (MIT OR Apache-2.0; Open CASCADE itself LGPL-2.1-only WITH OCCT-exception-1.0)
+
+`vendor/occt-capi` is the Open CASCADE (OCCT) C ABI module behind `solidcraft-kernel`'s opt-in
+`backend-occt` feature, an experiment that checks the kernel interface fits a second kernel
+(`docs/kernel-support.md`). Its build files and two shim files come from text-to-cad-rs
+(`crates/occt-capi-sys`); `vendor/occt-capi/README.md` says which and what changed. It is not a
+`[patch]`: `solidcraft-kernel` depends on it by path, only with the feature, and no build we ship
+turns that on. OCCT is downloaded and built into the module at build time and is never stored here;
+the licence terms are in `vendor/occt-capi/README.md`.
