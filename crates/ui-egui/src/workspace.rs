@@ -485,7 +485,8 @@ const CONFIGURE: &[&str] = &["parameters.change", "config.table", "config.config
 /// itself after every edit, so a Solve button (and the search hit for it) only confuses; drawn 3D
 /// points are moved with the triad that appears when one is clicked, not a Move button. People
 /// reset every toolbar tab from Customize Toolbar, which asks first; the command never asks.
-pub const AGENT_ONLY: &[&str] = &["sketch.solve", "sketch.move3d", "view.toolbar_reset_all", "component.capture_position", "component.revert_position"];
+pub const AGENT_ONLY: &[&str] =
+    &["sketch.solve", "sketch.move3d", "view.toolbar_reset_all", "component.capture_position", "component.revert_position"];
 
 pub const SECTIONS: &[Section] = &[
     Section {
@@ -627,12 +628,7 @@ pub const SECTIONS: &[Section] = &[
             "joint.reach",
         ],
     },
-    Section {
-        tab: "ASSEMBLE",
-        panel: "POSITION",
-        promoted: 4,
-        ids: &["occurrence.move", "occurrence.ground"],
-    },
+    Section { tab: "ASSEMBLE", panel: "POSITION", promoted: 4, ids: &["occurrence.move", "occurrence.ground"] },
     Section {
         tab: "ASSEMBLE",
         panel: "MOTION",

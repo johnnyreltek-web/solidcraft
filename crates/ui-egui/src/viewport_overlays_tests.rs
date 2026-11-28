@@ -3177,11 +3177,7 @@ fn view_cube_snaps_faces_edges_and_corners_and_reuses_camera_controls() {
         h.step(&json!({"click":{"handle":format!("axis_view:{name}")}})).unwrap();
         h.settle();
     };
-    for (target, expected) in [
-        ("z", Vec3::Z),
-        ("x,z", Vec3::X + Vec3::Z),
-        ("x,-y,z", Vec3::X - Vec3::Y + Vec3::Z),
-    ] {
+    for (target, expected) in [("z", Vec3::Z), ("x,z", Vec3::X + Vec3::Z), ("x,-y,z", Vec3::X - Vec3::Y + Vec3::Z)] {
         click(&mut h, target);
         assert!(h.app.cam.back().dist(expected.normalized().unwrap()) < 2e-6, "{target}");
         click(&mut h, "home");

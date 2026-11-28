@@ -2296,11 +2296,7 @@ mod tests {
 
 /// Fixed neutral colours for the orientation cube in every workspace theme.
 pub fn view_cube_colors() -> ViewCubeColors {
-    ViewCubeColors {
-        surface: [66, 74, 83, 94, 109].map(Color32::from_gray),
-        outline: Color32::from_gray(61),
-        label: Color32::from_gray(245),
-    }
+    ViewCubeColors { surface: [66, 74, 83, 94, 109].map(Color32::from_gray), outline: Color32::from_gray(61), label: Color32::from_gray(245) }
 }
 
 pub struct ViewCubeColors {

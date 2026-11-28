@@ -698,7 +698,12 @@ mod tests {
         h.app.run("joint.create", json!({"type": "cylindrical", "name": "CylJoint", "a": {"face": [10, 5, 5]}, "b": {"face": [40, 2, 2]}})).unwrap();
         let _ = (p_occ2, o_cyl);
 
-        h.app.run("occurrence.move", json!({"path": [p_occ1, c_occ], "occurrence": c_occ, "space": "world", "translate": ["dx_param", 0, 0], "capture": false})).unwrap();
+        h.app
+            .run(
+                "occurrence.move",
+                json!({"path": [p_occ1, c_occ], "occurrence": c_occ, "space": "world", "translate": ["dx_param", 0, 0], "capture": false}),
+            )
+            .unwrap();
 
         h.app
             .run(

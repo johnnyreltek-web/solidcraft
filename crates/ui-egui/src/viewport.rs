@@ -1351,9 +1351,11 @@ fn transparent_body_names(session: &solidcraft_engine::Session) -> std::collecti
 }
 
 pub(crate) fn component_transparent(app: &SolveApp, body: &solidcraft_engine::doc::ModelBody) -> bool {
-    app.session.visibility.transparent_occurrences.iter().any(|path| {
-        app.session.occurrence_bodies_shared(path, true).is_ok_and(|names| names.iter().any(|name| name == &body.name))
-    })
+    app.session
+        .visibility
+        .transparent_occurrences
+        .iter()
+        .any(|path| app.session.occurrence_bodies_shared(path, true).is_ok_and(|names| names.iter().any(|name| name == &body.name)))
 }
 
 /// A see-through face's alpha for an opacity.
@@ -3073,8 +3075,7 @@ fn section_outlines(sc: &mut GpuScene, app: &SolveApp, st: &solidcraft_engine::d
             }
         }
         made.insert(key, (mesh, index));
-        let solid =
-            b.is_closed() && !body_faded(app, b, &active_bodies) && !component_transparent(app, b) && s.doc.model_body_opacity(b) >= 0.999;
+        let solid = b.is_closed() && !body_faded(app, b, &active_bodies) && !component_transparent(app, b) && s.doc.model_body_opacity(b) >= 0.999;
         if by_part && solid && !segments.is_empty() {
             cuts.push((b.name.as_str(), segments));
         }
@@ -5034,7 +5035,12 @@ fn picks_with_feedback(
     if crate::render_workspace::active(app) && !app.preferences.render_legacy_image_defaults && !proj.rect.contains(pos) {
         return Some(Vec::new());
     }
-    let mut hits = pick_hits(app, proj, pos, PickOptions { other_sketch_points, include_midpoints: true, feedback, pick_transparent, ..PickOptions::default() })?;
+    let mut hits = pick_hits(
+        app,
+        proj,
+        pos,
+        PickOptions { other_sketch_points, include_midpoints: true, feedback, pick_transparent, ..PickOptions::default() },
+    )?;
     // A Single hole's face place snaps to the face's centre and its round edges' centres.
     crate::hole_place::snap_hits(app, proj, pos, &mut hits);
     Some(hits)
@@ -5399,11 +5405,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     let kept = |p: Vec3| crate::view_pick::section_keeps(&section, p);
     let walk_eps = 1e-6 * (1.0 + scene_radius(app));
     // Select Other retains both the front component and the geometry behind it.
-    let transparent = if all || pick_transparent || crate::render_workspace::active(app) {
-        Default::default()
-    } else {
-        transparent_body_names(s)
-    };
+    let transparent = if all || pick_transparent || crate::render_workspace::active(app) { Default::default() } else { transparent_body_names(s) };
     // Nearest face along the ray (hides what is behind it); with `all`, every body's nearest.
     let mut bestf: Option<(f64, Hit)> = None;
     let mut faces = Near::new(all);
@@ -5412,11 +5414,7 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     for (i, b) in st.bodies.iter().enumerate() {
         // A ghosted frame member's faces don't stop a click: it goes through to what is behind.
         // Nor do the faces of what an Isolate hid shown as wireframe: only its edges are drawn.
-        if (!through && !crate::viewport::body_shown(app, &b.name))
-            || transparent.contains(&b.name)
-            || frame_ghosted(app, b)
-            || wire_ghost(app, b)
-        {
+        if (!through && !crate::viewport::body_shown(app, &b.name)) || transparent.contains(&b.name) || frame_ghosted(app, b) || wire_ghost(app, b) {
             continue;
         }
         // Bodies whose box the ray misses (or enters behind the best hit so far) are skipped.
@@ -8666,11 +8664,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 && !design_dragged
         })
         .map(|p| {
-            let feedback = if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() {
-                None
-            } else {
-                Some(ui.ctx())
-            };
+            let feedback = if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() { None } else { Some(ui.ctx()) };
             pick_cached_with(app, &proj, p, feedback, pick_transparent)
         })
         .unwrap_or_default();
@@ -11718,9 +11712,7 @@ fn axis_view_orbit(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) -> bool {
         let shown = crate::view_gizmo::shown(app);
         match shown.style {
             crate::prefs::NavigatorStyle::Custom if shown.shape.is_some() => body_gizmo::drag_origin(app, rect, p),
-            crate::prefs::NavigatorStyle::Cube => {
-                crate::ui_kit::view_cube::contains(&cube_view_axes(&app.cam), axis_center(app, rect), p)
-            }
+            crate::prefs::NavigatorStyle::Cube => crate::ui_kit::view_cube::contains(&cube_view_axes(&app.cam), axis_center(app, rect), p),
             crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => axis_rect(app, rect).contains(p),
         }
     });
@@ -11795,10 +11787,8 @@ fn built_in_navigator(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused
         snap_hint: !app.preferences.free_orbit,
         home_label: solidcraft_ui_text::tr_label("Home view").to_owned(),
         turn_around_label: (focused_view && app.preferences.navigator_turn_around).then(|| app.tr("ui.navigator_turn_around").to_owned()),
-        roll_labels: focused_view.then(|| [
-            app.tr("ui.navigator_roll_counterclockwise").to_owned(),
-            app.tr("ui.navigator_roll_clockwise").to_owned(),
-        ]),
+        roll_labels: focused_view
+            .then(|| [app.tr("ui.navigator_roll_counterclockwise").to_owned(), app.tr("ui.navigator_roll_clockwise").to_owned()]),
     };
     if cube {
         use crate::ui_kit::view_cube::Action;
@@ -11817,10 +11807,8 @@ fn built_in_navigator(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused
                 let mut camera = app.cam;
                 let (right, up, _) = camera.basis();
                 let screen = if horizontal { right } else { up } * if positive { 1.0 } else { -1.0 };
-                if let Some(neighbour) = crate::view_compass::AXES
-                    .map(|(_, d)| Vec3::from(d))
-                    .into_iter()
-                    .max_by(|a, b| screen.dot(*a).total_cmp(&screen.dot(*b)))
+                if let Some(neighbour) =
+                    crate::view_compass::AXES.map(|(_, d)| Vec3::from(d)).into_iter().max_by(|a, b| screen.dot(*a).total_cmp(&screen.dot(*b)))
                 {
                     let turn = std::f64::consts::FRAC_PI_2;
                     camera.rotate_in_view(Vec3::new(-turn * up.dot(neighbour), turn * right.dot(neighbour), 0.0));
@@ -15455,13 +15443,8 @@ mod tests {
         assert_eq!(app.session.visibility.transparent_occurrences, [path]);
         assert_eq!(app.session.doc.appearances, appearance.appearances);
         let scene = build_scene(&app);
-        assert_eq!(
-            scene.instanced.iter().filter(|mesh| mesh.look == InstanceLook::Opaque).map(|mesh| mesh.count()).sum::<usize>(),
-            2,
-        );
-        assert!(
-            !scene.glass.is_empty() || scene.instanced.iter().any(|mesh| mesh.look == InstanceLook::Glass && mesh.count() == 1)
-        );
+        assert_eq!(scene.instanced.iter().filter(|mesh| mesh.look == InstanceLook::Opaque).map(|mesh| mesh.count()).sum::<usize>(), 2,);
+        assert!(!scene.glass.is_empty() || scene.instanced.iter().any(|mesh| mesh.look == InstanceLook::Glass && mesh.count() == 1));
 
         let browser = items(&app, &target);
         let restore = browser.iter().find(|item| item.label == "Make Opaque").unwrap();
@@ -15653,10 +15636,12 @@ mod tests {
         h.call("ui.view", json!({"view": "fit"}));
         let proj = projection(&h.app, h.app.viewport.rect.unwrap());
         let at = proj.to_screen(Vec3::new(5.0, 5.0, 10.0)).unwrap();
-        let face = |hits: Vec<Hit>| hits.into_iter().find_map(|h| match h {
-            Hit::Face { body, .. } => Some(body),
-            _ => None,
-        });
+        let face = |hits: Vec<Hit>| {
+            hits.into_iter().find_map(|h| match h {
+                Hit::Face { body, .. } => Some(body),
+                _ => None,
+            })
+        };
         assert_eq!(face(pick_cached(&mut h.app, &proj, at)).as_deref(), Some(cover.as_str()));
 
         h.app.run("browser.visibility", json!({"visible": true, "paths": [path], "transparent": true})).unwrap();

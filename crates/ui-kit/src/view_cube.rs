@@ -124,11 +124,7 @@ fn paint(painter: &Painter, axes: &ViewAxes, facets: &[Facet], scale: f32, hover
     for (index, facet) in facets.iter().enumerate() {
         let [x, y, z] = facet.direction;
         let light = (0.33 * x - 0.2 * y + 0.7 * z) / (x * x + y * y + z * z).sqrt();
-        let fill = if hovered == Some(index) {
-            Tokens::get().accent
-        } else {
-            colors.surface[(light.mul_add(2.0, 2.0).round() as usize).min(4)]
-        };
+        let fill = if hovered == Some(index) { Tokens::get().accent } else { colors.surface[(light.mul_add(2.0, 2.0).round() as usize).min(4)] };
         let first = surfaces.vertices.len() as u32;
         for &point in &facet.points {
             surfaces.colored_vertex(point, fill);
@@ -253,11 +249,8 @@ pub fn show(ui: &mut egui::Ui, compass: &crate::view_compass::Compass) -> Option
     if let Some(labels) = &compass.roll_labels {
         for (index, label) in labels.iter().enumerate() {
             let clockwise = index == 1;
-            let (id, offset) = if clockwise {
-                ("axis_view:roll_clockwise", vec2(49.0, -27.0))
-            } else {
-                ("axis_view:roll_counterclockwise", vec2(25.0, -48.0))
-            };
+            let (id, offset) =
+                if clockwise { ("axis_view:roll_clockwise", vec2(49.0, -27.0)) } else { ("axis_view:roll_counterclockwise", vec2(25.0, -48.0)) };
             button(id, offset, 24.0, label, Action::Roll { clockwise }, &|at, outline, fill| {
                 paint_roll_arrow(&painter, at, clockwise, outline, fill);
             });
