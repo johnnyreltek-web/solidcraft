@@ -685,7 +685,7 @@ pub(crate) fn request_file_previews<'a>(app: &mut SolveApp, ctx: &egui::Context,
     poll(app, ctx);
 }
 
-pub(crate) fn file_art(home: &HomeState, path: &str) -> Option<crate::ui_kit::PreviewArt> {
+pub(crate) fn file_art(home: &HomeState, path: &str) -> Option<(egui::TextureId, egui::Vec2)> {
     texture(home.thumbs.get(path).and_then(Option::as_ref))
 }
 
