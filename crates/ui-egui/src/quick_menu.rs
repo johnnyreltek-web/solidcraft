@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 
 use crate::SolveApp;
 use crate::context_menu::Target;
-use crate::ui_kit::Item;
+use crate::ui_kit::{BackingTooltipExt as _, Item, MenuItem};
+use solidcraft_theme::Tokens;
 
 const MAX_TOOLS: usize = 24;
 
@@ -156,17 +157,88 @@ pub(crate) fn owns_window(app: &SolveApp) -> bool {
     app.quick_menu.owner.is_none_or(|owner| owner == app.view_windows.current_window())
 }
 
+/// The popup and editor use the same icon, translated label and current shortcut.
+fn command_item(app: &SolveApp, id: &str) -> Item {
+    let Some(spec) = solidcraft_engine::find_command(id) else { return Item::action(id, id, "") };
+    let info = crate::render_workspace::interactive_command_info(app, spec);
+    let mut item = crate::context_menu::cmd(app, id, solidcraft_ui_text::tr_command(spec.id, info.label));
+    item.enabled = info.enabled;
+    item.icon = info.icon.into();
+    item
+}
+
+/// A private payload cannot be mistaken for a ribbon command or a model drag.
+#[derive(Clone)]
+struct EditorDrag {
+    context: Context,
+    owner: u32,
+    command: String,
+    original: Vec<String>,
+}
+
+fn clear_editor_drag(ctx: &egui::Context) {
+    if egui::DragAndDrop::has_payload_of_type::<EditorDrag>(ctx) {
+        egui::DragAndDrop::clear_payload(ctx);
+    }
+}
+
+fn move_to_gap(list: &mut Vec<String>, command: &str, gap: usize) -> bool {
+    let Some(from) = list.iter().position(|id| id == command) else { return false };
+    let to = gap.min(list.len()).saturating_sub(usize::from(from < gap));
+    if from == to {
+        return false;
+    }
+    let item = list.remove(from);
+    list.insert(to.min(list.len()), item);
+    true
+}
+
+/// Drop only into the visible list; scrolling reveals all 24 possible positions.
+fn editor_drop(ui: &mut egui::Ui, context: Context, owner: u32, list: &mut Vec<String>, rows: &[Rect]) -> bool {
+    let Some(drag) = egui::DragAndDrop::payload::<EditorDrag>(ui.ctx()) else { return false };
+    if drag.context != context || drag.owner != owner || drag.original != *list {
+        clear_editor_drag(ui.ctx());
+        return false;
+    }
+    let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) else { return false };
+    let visible = ui.clip_rect().intersect(ui.min_rect());
+    let over = ui.rect_contains_pointer(visible);
+    let gap = crate::ui_kit::drop_index(pointer.y, rows.iter().map(|r| r.center().y));
+    if over {
+        let t = Tokens::get();
+        let y = rows.get(gap).map(|r| r.top()).or_else(|| rows.last().map(|r| r.bottom())).unwrap_or(visible.top());
+        let marker = Rect::from_min_max(egui::pos2(visible.left(), y - t.space_2 / 2.0), egui::pos2(visible.right(), y + t.space_2 / 2.0));
+        ui.painter().rect_filled(marker, 0.0, t.form_primary);
+        crate::scenario::publish_rect("quick_menu:insertion", marker.intersect(visible));
+        if ui.input(|i| i.pointer.primary_down()) {
+            let edge = t.control_height;
+            let direction = if pointer.y < visible.top() + edge {
+                1.0
+            } else if pointer.y > visible.bottom() - edge {
+                -1.0
+            } else {
+                0.0
+            };
+            let delta = direction * t.control_height * 10.0 * ui.input(|i| i.stable_dt).min(0.1);
+            if delta != 0.0 {
+                ui.scroll_with_delta_animation(egui::vec2(0.0, delta), egui::style::ScrollAnimation::none());
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if ui.input(|i| i.pointer.any_released()) {
+        clear_editor_drag(ui.ctx());
+        return over && move_to_gap(list, &drag.command, gap);
+    }
+    false
+}
+
 fn custom_items(app: &SolveApp) -> Vec<Item> {
     let context = Context::of(app);
     let mut rows = vec![Item::heading(context.label())];
     for id in app.quick_menu.tools(context) {
-        if let Some(spec) = solidcraft_engine::find_command(&id) {
-            let info = crate::render_workspace::interactive_command_info(app, spec);
-            let mut row = crate::context_menu::cmd(app, &id, solidcraft_ui_text::tr_command(spec.id, info.label));
-            row.enabled = info.enabled;
-            row.icon = info.icon.into();
-            rows.push(row);
-        }
+        rows.push(command_item(app, &id));
     }
     rows.push(Item::sep());
     rows.push(Item::action("ui.palette", solidcraft_ui_text::tr_command("ui.palette", "Search Commands"), "zoom"));
@@ -199,6 +271,9 @@ pub(crate) fn editor(app: &mut SolveApp, ctx: &egui::Context) {
                         let r = ui.selectable_label(context == choice, choice.label());
                         crate::scenario::publish_target(&format!("quick_menu:context:{}", choice.key()), r.rect);
                         if r.clicked() {
+                            if context != choice {
+                                clear_editor_drag(ctx);
+                            }
                             context = choice;
                         }
                     }
@@ -207,27 +282,71 @@ pub(crate) fn editor(app: &mut SolveApp, ctx: &egui::Context) {
                 let mut list = app.quick_menu.tools(context);
                 let mut changed = false;
                 let mut action = None;
-                egui::ScrollArea::vertical().id_salt("quick_menu_chosen").auto_shrink([false, true]).max_height(220.0).show(ui, |ui| {
-                    for (index, id) in list.iter().enumerate() {
-                        ui.push_id(id, |ui| {
-                            ui.horizontal(|ui| {
-                                let label =
-                                    solidcraft_engine::find_command(id).map_or(id.as_str(), |c| solidcraft_ui_text::tr_command(c.id, c.label));
-                                ui.label(label);
-                                for (op, text, enabled) in
-                                    [(0, "quick_menu.up", index > 0), (1, "quick_menu.down", index + 1 < list.len()), (2, "quick_menu.remove", true)]
-                                {
-                                    let r = crate::ui_kit::button(ui, solidcraft_ui_text::tr(text), crate::ui_kit::Button::Enabled(enabled));
-                                    crate::scenario::publish_target(&format!("quick_menu:{op}:{index}"), r.rect);
-                                    if r.clicked() {
-                                        action = Some((op, index));
-                                    }
-                                }
+                let t = Tokens::get();
+                egui::ScrollArea::vertical().id_salt(("quick_menu_chosen", context.key())).auto_shrink([false, true]).max_height(220.0).show(
+                    ui,
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = t.space_2;
+                        let mut rows = Vec::new();
+                        for (index, id) in list.iter().enumerate() {
+                            ui.push_id(id, |ui| {
+                                let row = ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), t.control_height + t.space_2),
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        for (op, text, enabled) in [
+                                            (2, "quick_menu.remove", true),
+                                            (1, "quick_menu.down", index + 1 < list.len()),
+                                            (0, "quick_menu.up", index > 0),
+                                        ] {
+                                            let r = crate::ui_kit::button(ui, solidcraft_ui_text::tr(text), crate::ui_kit::Button::Enabled(enabled));
+                                            crate::scenario::publish_target(&format!("quick_menu:{op}:{index}"), r.rect);
+                                            if r.clicked() {
+                                                action = Some((op, index));
+                                            }
+                                        }
+                                        let (rect, response) = ui
+                                            .allocate_exact_size(egui::vec2(ui.available_width(), t.control_height + t.space_2), egui::Sense::drag());
+                                        let mut item = command_item(app, id);
+                                        // Model enablement must not disable customizing a command.
+                                        item.enabled = true;
+                                        let menu_rect = Rect::from_min_max(rect.min + egui::vec2(t.space_16, 0.0), rect.max);
+                                        let mut row = MenuItem::from_item(&item, response.dragged());
+                                        row.danger = false;
+                                        row.paint(ui, menu_rect, &response, 0.0);
+                                        for y in [-t.space_4, 0.0, t.space_4] {
+                                            for x in [t.space_4, t.space_8] {
+                                                ui.painter().circle_filled(
+                                                    egui::pos2(rect.left() + x, rect.center().y + y),
+                                                    t.space_2 / 2.0,
+                                                    t.form_dim,
+                                                );
+                                            }
+                                        }
+                                        let visible = rect.intersect(ui.clip_rect());
+                                        if visible.is_positive() {
+                                            crate::scenario::publish_target(&format!("quick_menu:drag:{id}"), visible);
+                                        }
+                                        response.dnd_set_drag_payload(EditorDrag {
+                                            context,
+                                            owner: app.quick_menu.editor_owner,
+                                            command: id.clone(),
+                                            original: list.clone(),
+                                        });
+                                        if response.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                        }
+                                        response.backing_on_hover_text(solidcraft_ui_text::tr("quick_menu.drag"));
+                                    },
+                                );
+                                rows.push(row.response.rect);
                             });
-                        });
-                    }
-                });
+                        }
+                        changed |= editor_drop(ui, context, app.quick_menu.editor_owner, &mut list, &rows);
+                    },
+                );
                 if let Some((op, index)) = action {
+                    clear_editor_drag(ctx);
                     match op {
                         0 if index > 0 && index < list.len() => {
                             list.swap(index, index - 1);
@@ -247,6 +366,7 @@ pub(crate) fn editor(app: &mut SolveApp, ctx: &egui::Context) {
                 let reset = crate::ui_kit::button(ui, solidcraft_ui_text::tr("quick_menu.reset"), crate::ui_kit::Button::Normal);
                 crate::scenario::publish_target("quick_menu:reset", reset.rect);
                 if reset.clicked() {
+                    clear_editor_drag(ctx);
                     app.quick_menu.custom.remove(context.key());
                     list = app.quick_menu.tools(context);
                     changed = false;
@@ -261,7 +381,11 @@ pub(crate) fn editor(app: &mut SolveApp, ctx: &egui::Context) {
                             continue;
                         }
                         let enabled = list.len() < MAX_TOOLS && !list.iter().any(|s| s == id);
-                        let r = crate::ui_kit::button(ui, *label, crate::ui_kit::Button::Enabled(enabled));
+                        let mut item = command_item(app, id);
+                        item.enabled = enabled;
+                        let mut row = MenuItem::from_item(&item, false);
+                        row.danger = false;
+                        let r = row.show(ui);
                         crate::scenario::publish_target(&format!("quick_menu:add:{id}"), r.rect);
                         if r.clicked() {
                             list.push((*id).into());
@@ -276,6 +400,9 @@ pub(crate) fn editor(app: &mut SolveApp, ctx: &egui::Context) {
     app.quick_menu.context = context;
     app.quick_menu.filter = filter.chars().take(256).collect();
     app.quick_menu.editor = !closed && action != crate::ui_kit::Action::Cancel;
+    if !app.quick_menu.editor {
+        clear_editor_drag(ctx);
+    }
 }
 /// How far the pointer may move away from the open menu before it closes, in points.
 pub(crate) const LEAVE: f32 = 60.0;
