@@ -14,7 +14,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      NATIVE_COMMIT: c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+      NATIVE_COMMIT: 8f6d695dc712a71729a72676c041b4e2b57424d6
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
     steps:
       - name: Record runner CPU and memory
@@ -31,17 +31,32 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: johnnyreltek-web/solidcraft
-          ref: c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+          ref: 8f6d695dc712a71729a72676c041b4e2b57424d6
           path: native
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           targets: x86_64-pc-windows-msvc
+      # Keep workspace crates as well as dependencies. A new source commit gets a new
+      # immutable cache entry and can restore the preceding build with the same inputs.
+      - id: workspace-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            native/target
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: windows-native-full-v1-x64-rust1.99.1-ci-crtstatic-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml', 'native/**/.cargo/config.toml', 'native/**/rust-toolchain.toml') }}-${{ env.NATIVE_COMMIT }}
+          restore-keys: |
+            windows-native-full-v1-x64-rust1.99.1-ci-crtstatic-${{ hashFiles('native/**/Cargo.lock', 'native/**/Cargo.toml', 'native/**/.cargo/config.toml', 'native/**/rust-toolchain.toml') }}-
+      # Warm the first full cache with dependencies from the already-running builder.
+      # Disable its post-save cleanup, which otherwise removes workspace crates.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        if: steps.workspace-cache.outputs.cache-matched-key == ''
         with:
           workspaces: native -> target
           key: windows-all-mods-ci
-          cache-on-failure: true
+          save-if: false
       - name: Build GUI
         working-directory: native
         run: |
@@ -61,7 +76,7 @@ jobs:
           [ordered]@{
             repository = 'johnnyreltek-web/solidcraft'
             commit = $env:NATIVE_COMMIT
-            branch = 'codex/windows-all-mods-20261128'
+            branch = 'codex/windows-quick-menu-drag'
             app_version = '0.50.0'
             bundle_version = '2026.11.28.1'
             architecture = 'x64'
@@ -80,8 +95,30 @@ jobs:
           Get-ChildItem out -File | Get-FileHash -Algorithm SHA256 | Select-Object Hash,@{n='File';e={Split-Path $_.Path -Leaf}} | ConvertTo-Json | Set-Content out/hashes.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-native-c7c8a184bcce3bdc7f20035ef5bfb18364ec74fc
+          name: windows-native-8f6d695dc712a71729a72676c041b4e2b57424d6
           path: out/
           retention-days: 30
           compression-level: 1
           if-no-files-found: error
+      - name: Report full cache footprint
+        if: always()
+        run: |
+          foreach ($folder in 'native/target', "$env:USERPROFILE/.cargo/registry/cache", "$env:USERPROFILE/.cargo/git") {
+            if (Test-Path $folder) {
+              $files = Get-ChildItem $folder -File -Recurse -ErrorAction SilentlyContinue
+              [ordered]@{
+                path = $folder
+                files = @($files).Count
+                uncompressed_gib = [Math]::Round(($files | Measure-Object Length -Sum).Sum / 1GB, 3)
+              } | ConvertTo-Json -Compress
+            }
+          }
+      - name: Preserve full build cache even after a build failure
+        if: always() && steps.workspace-cache.outputs.cache-primary-key != '' && steps.workspace-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            native/target
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+          key: ${{ steps.workspace-cache.outputs.cache-primary-key }}
