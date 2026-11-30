@@ -1909,7 +1909,7 @@ pub fn slot_geometry(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result
         |pick: &FacePick| JointOrigin::new(o.part(), Snap::CircleCenter { pick: pick.pick, face: Some(pick.face.clone()), end: None, x: None });
     let (a, b) = (side(a), side(b));
     let (fa, fb) = (resolve_origin(doc, st, &a)?, resolve_origin(doc, st, &b)?);
-    solidcore_ops::affine::straight_slot_frame(&fa, doc.origin_radius(st, &a)?, &fb, doc.origin_radius(st, &b)?)
+    solidcraft_kernel::affine::straight_slot_frame(&fa, doc.origin_radius(st, &a)?, &fb, doc.origin_radius(st, &b)?)
         .map_err(|_| DocError::Invalid("slot ends need distinct parallel axes and equal radii".into()))
 }
 
@@ -1920,7 +1920,7 @@ pub fn width_span(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<f6
     let (pa, na) = face::between_face(doc, st, comp, a)?.wall_plane(&a.face)?;
     let (pb, nb) = face::between_face(doc, st, comp, b)?.wall_plane(&b.face)?;
     let xyz = |v: Vec3| [v.x, v.y, v.z];
-    solidcore_ops::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb))
+    solidcraft_kernel::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb))
         .map_err(|_| DocError::Invalid("width requires distinct parallel planar faces".into()))
 }
 
@@ -3242,17 +3242,7 @@ fn close_group_by(
     vars: Vec<(u64, usize)>,
 ) -> Option<BTreeMap<(u64, usize), f64>> {
     let bounds = limit_bounds(tree, &vars);
-    let tilts: Vec<([usize; 3], bool)> = tree
-        .joints
-        .values()
-        .filter(|j| j.kind == JointKind::LimitAngle)
-        .filter_map(|j| {
-            Some((
-                [vars.iter().position(|v| *v == (j.id, 3))?, vars.iter().position(|v| *v == (j.id, 4))?, vars.iter().position(|v| *v == (j.id, 5))?],
-                !j.flip,
-            ))
-        })
-        .collect();
+    let tilts = tilt_coordinates(tree, &vars);
     // Closer than the conflict check needs: 1e-7 mm, and turns of 1e-10 rad across the loop.
     let tol = (1e-10 * scale).min(1e-7);
     let stored: Vec<f64> = vars.iter().map(|(id, i)| vals.get(id).and_then(|q| q.get(*i)).copied().unwrap_or(0.0)).collect();
@@ -3405,20 +3395,23 @@ fn close_group_by(
     Some(moved)
 }
 
-/// At a ZXZ pole the azimuth is arbitrary. Retry equivalent pole coordinates so a
-/// bounded tilt can leave that pole in either tangent direction without dropping its limits.
-fn close_with_tilt_seeds(
-    f: &mut dyn FnMut(&[f64]) -> Option<Vec<f64>>,
-    x: &mut Vec<f64>,
-    bounds: &[(f64, f64)],
-    tol: f64,
-    loose: f64,
-    tilts: &[([usize; 3], bool)],
-) -> Option<f64> {
-    let start = x.clone();
-    if let Some(t) = close_within(f, x, bounds, tol, loose) {
-        return Some(t);
-    }
+/// Free rotational coordinate triples of angular limit mates, with their facing sense.
+fn tilt_coordinates(tree: &Tree, vars: &[(u64, usize)]) -> Vec<([usize; 3], bool)> {
+    tree.joints
+        .values()
+        .filter(|j| j.kind == JointKind::LimitAngle)
+        .filter_map(|j| {
+            Some((
+                [vars.iter().position(|v| *v == (j.id, 3))?, vars.iter().position(|v| *v == (j.id, 4))?, vars.iter().position(|v| *v == (j.id, 5))?],
+                !j.flip,
+            ))
+        })
+        .collect()
+}
+
+/// Equivalent bounded coordinates at a ZXZ pole. Shared by closed-loop continuation and
+/// inverse-kinematics dragging: the pose stays unchanged while both tilt directions become visible.
+fn tilt_pole_seeds(start: &[f64], bounds: &[(f64, f64)], tilts: &[([usize; 3], bool)]) -> Vec<Vec<f64>> {
     let poles: Vec<_> = tilts
         .iter()
         .filter_map(|&([turn, tilt, spin], flipped)| {
@@ -3434,29 +3427,46 @@ fn close_with_tilt_seeds(
         })
         .collect();
     if poles.is_empty() {
-        return None;
+        return Vec::new();
     }
     const SHIFTS: [f64; 4] = [0.0, std::f64::consts::FRAC_PI_2, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
     // First move every pole together, then bounded combinations. A pair of coincident
     // limit mates must both leave their singular chart in the same solve attempt.
-    for seed in 0usize..64 {
-        let mut trial = start.clone();
-        let mut code = seed.saturating_sub(2);
-        for &(turn, spin, sign) in &poles {
-            let which = if seed < 3 {
-                seed + 1
-            } else {
-                let digit = code % 4;
-                code /= 4;
-                digit
-            };
-            let shift = *SHIFTS.get(which)?;
-            *trial.get_mut(turn)? += shift;
-            *trial.get_mut(spin)? += sign * shift;
-        }
-        if !trial.iter().zip(bounds).all(|(v, (lo, hi))| v >= lo && v <= hi) {
-            continue;
-        }
+    (0usize..64)
+        .filter_map(|seed| {
+            let mut trial = start.to_vec();
+            let mut code = seed.saturating_sub(2);
+            for &(turn, spin, sign) in &poles {
+                let which = if seed < 3 {
+                    seed + 1
+                } else {
+                    let digit = code % 4;
+                    code /= 4;
+                    digit
+                };
+                let shift = *SHIFTS.get(which)?;
+                *trial.get_mut(turn)? += shift;
+                *trial.get_mut(spin)? += sign * shift;
+            }
+            trial.iter().zip(bounds).all(|(v, (lo, hi))| v >= lo && v <= hi).then_some(trial)
+        })
+        .collect()
+}
+
+/// Retry equivalent pole coordinates without removing any angular bound.
+fn close_with_tilt_seeds(
+    f: &mut dyn FnMut(&[f64]) -> Option<Vec<f64>>,
+    x: &mut Vec<f64>,
+    bounds: &[(f64, f64)],
+    tol: f64,
+    loose: f64,
+    tilts: &[([usize; 3], bool)],
+) -> Option<f64> {
+    let start = x.clone();
+    if let Some(t) = close_within(f, x, bounds, tol, loose) {
+        return Some(t);
+    }
+    for mut trial in tilt_pole_seeds(&start, bounds, tilts) {
         if let Some(t) = close_within(f, &mut trial, bounds, tol, loose) {
             *x = trial;
             return Some(t);

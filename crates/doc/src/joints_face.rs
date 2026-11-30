@@ -375,14 +375,14 @@ pub(super) fn check_straight_slot(doc: &Document, st: &ModelState, component: u6
             continue;
         }
         let Some(solidcraft_kernel::FaceSurface::Plane { point, normal }) = solidcraft_kernel::face_surface(&a.body.body, f) else { continue };
-        let dot = solidcore_ops::affine::distance_along([0.0; 3], [axis.x, axis.y, axis.z], [normal.x, normal.y, normal.z]);
+        let dot = solidcraft_kernel::affine::distance_along([0.0; 3], [axis.x, axis.y, axis.z], [normal.x, normal.y, normal.z]);
         if dot.abs() < 1e-7 {
             walls.push((f, point, normal.vec()));
         }
     }
     let [(.., pa, na), (.., pb, nb)] = walls.as_slice() else { return Err(invalid()) };
     let xyz = |v: &Vec3| [v.x, v.y, v.z];
-    solidcore_ops::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb)).map_err(|_| invalid())?;
+    solidcraft_kernel::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb)).map_err(|_| invalid())?;
     Ok(())
 }
 

@@ -856,3 +856,70 @@ fn reach_works_when_design_has_more_than_max_loops_in_unrelated_groups() {
     assert_eq!(r["reached"], true, "{r}");
     assert!(place(&s, "Fore", tip).dist(to) < 1e-6, "{:?}", place(&s, "Fore", tip));
 }
+
+fn advanced_tilt_fixture(anchor: bool, opposite: bool) -> Session {
+    let mut s = Session::default();
+    part(&mut s, "Socket", [-1., -1., -3.]);
+    part(&mut s, "Stick", [-1., -1., 20.]);
+    run(&mut s, "occurrence.ground", json!({"occurrence":"Socket","grounded":true}));
+    run(
+        &mut s,
+        "assembly.constraint.create",
+        json!({"type":"limit_angle","name":"Tilt","a":{"occurrence":"Socket","axis":"Z"},"b":{"occurrence":"Stick","axis":"Z"},"min":0,"max":60}),
+    );
+    if opposite {
+        run(
+            &mut s,
+            "assembly.constraint.create",
+            json!({"type":"limit_angle","name":"Opposite","a":{"occurrence":"Socket","axis":"Z"},"b":{"occurrence":"Stick","axis":"Z"},"flip":true,"min":120,"max":180}),
+        );
+    }
+    if anchor {
+        pin(&mut s, "ball", "Anchor", "Socket", "Stick", Vec3::ZERO, Vec3::Z);
+    }
+    s
+}
+
+#[test]
+fn advanced_limit_angle_reaches_from_parallel_pole_in_every_direction() {
+    let angle = 30f64.to_radians();
+    for (anchor, opposite) in [(false, false), (true, false), (true, true)] {
+        for (dx, dy) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
+            let mut s = advanced_tilt_fixture(anchor, opposite);
+            let z = [dx * angle.sin(), dy * angle.sin(), angle.cos()];
+            let result = run(&mut s, "joint.reach", json!({"occurrence":"Stick","at":[0,0,0],"point":[0,0,0],"axis":[0,0,1],"z":z}));
+            assert_eq!(result["reached"], true, "anchor{anchor} opposite{opposite} direction{z:?}: {result}");
+            assert!(place(&s, "Stick", Vec3::ZERO).len() < 1e-5);
+            let axis = place(&s, "Stick", Vec3::Z) - place(&s, "Stick", Vec3::ZERO);
+            assert!(axis.dist(Vec3::from(z)) < 1e-5, "{axis:?} versus{z:?}");
+            assert!((s.doc.assembly.joints[0].values[4].to_degrees() - 30.).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+fn advanced_limit_angle_drag_frames_leave_pole_and_stop_at_upper_limit() {
+    use solidcraft_doc::joints::{FrameCarry, Reach};
+    let s = advanced_tilt_fixture(true, true);
+    let state = s.model.state();
+    let occurrence = occ(&s, "Stick");
+    let mut pose = (*s.doc).clone();
+    let mut carry = FrameCarry::default();
+    for (degrees, expected) in [(30f64, 30f64), (0., 0.), (-30., 30.), (80., 60.)] {
+        let a = degrees.to_radians();
+        let request = Reach { occurrence, point: Vec3::ZERO, to: Vec3::ZERO, axis: Some((Vec3::Z, Vec3::new(a.sin(), 0., a.cos()))), joints: None };
+        for _ in 0..24 {
+            super::reach_preview(&mut pose, &state, &request, &mut carry).unwrap();
+        }
+        let world = solidcraft_doc::joints::occurrence_world(&pose, occurrence);
+        let origin = solidcraft_doc::apply_point(&world, Vec3::ZERO);
+        let normal = solidcraft_doc::apply_vector(&world, Vec3::Z);
+        assert!(origin.len() < 1e-5, "drag moved anchored origin {origin:?}");
+        assert!((normal.z.clamp(-1., 1.).acos().to_degrees() - expected).abs() < 0.05, "drag{degrees}: normal{normal:?}");
+        let signed = expected.copysign(degrees).to_radians();
+        let wanted = Vec3::new(signed.sin(), 0., signed.cos());
+        assert!(normal.dist(wanted) < 0.001, "drag {degrees}: normal {normal:?}, wanted {wanted:?}");
+        assert!(pose.assembly.joints[0].values[4] <= 60f64.to_radians() + 1e-9);
+        assert!(pose.assembly.joints[1].values[4] >= 120f64.to_radians() - 1e-9);
+    }
+}

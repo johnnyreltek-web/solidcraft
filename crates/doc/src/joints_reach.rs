@@ -255,7 +255,7 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
     let before = f(&x0).map_or(f64::INFINITY, |r| miss(&r));
     let effort = if explain { THOROUGH } else { FRAME };
     let mut damping = frame.as_ref().map_or(START_DAMPING, |carry| carry.damping);
-    let res = approach(
+    let mut result = approach(
         &mut f,
         &|a, b| stride(asm, &vals, &vars, &paced, &values(a), &values(b)),
         mt,
@@ -266,8 +266,43 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
         loose_gap(scale),
         effort,
         &mut damping,
-    )
-    .ok_or("a closed loop on its chain is open and can't close (joint.list shows its conflict)")?;
+    );
+    // A limit-angle mate has bounded ZXZ coordinates. At either pole the initial chart
+    // hides one tilt direction, even though that direction is allowed. Equivalent pole
+    // charts keep the current pose and all limits, unlike perturbing the physical assembly.
+    if result.as_ref().is_none_or(|res| miss(res) > REACH_TOL) {
+        let tilts = super::tilt_coordinates(tree, &vars);
+        let tries = if explain { 64 } else { 8 };
+        for mut trial in super::tilt_pole_seeds(&x0, &bounds, &tilts).into_iter().take(tries) {
+            if spent.get() > MAX_LOOP_WORK {
+                break;
+            }
+            let mut trial_damping = START_DAMPING;
+            let candidate = approach(
+                &mut f,
+                &|a, b| stride(asm, &vals, &vars, &paced, &values(a), &values(b)),
+                mt,
+                &mut trial,
+                &bounds,
+                &cap,
+                tol,
+                loose_gap(scale),
+                effort,
+                &mut trial_damping,
+            );
+            if let Some(res) = candidate
+                && result.as_ref().is_none_or(|old| miss(&res) < miss(old) - 1e-9)
+            {
+                x = trial;
+                result = Some(res);
+                damping = trial_damping;
+            }
+            if result.as_ref().is_some_and(|res| miss(res) <= REACH_TOL) {
+                break;
+            }
+        }
+    }
+    let res = result.ok_or("a closed loop on its chain is open and can't close (joint.list shows its conflict)")?;
     if let Some(carry) = frame {
         carry.damping = if damping.is_finite() { damping.clamp(1e-9, MOST_CARRIED_DAMPING) } else { START_DAMPING };
     }

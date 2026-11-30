@@ -1313,6 +1313,7 @@ fn a_cams_profile_is_meshed_once() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     };
     let profile = CamProfile::Edges { occurrence, picks: vec![Vec3::new(5.0, 0.0, 10.0)], names: Vec::new() };
     let work = counted(|| {
@@ -7809,6 +7810,7 @@ fn saved_model_states_share_origin_frames() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
     model.evaluate(&doc);
     let saved = model.saved(&doc).expect("saved model");
@@ -8010,6 +8012,7 @@ fn capture_position_lazy_step_joints_match_cold_and_reduce_solves() {
         base_values: Some(vec![0.0]),
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
 
     doc.add_feature(
@@ -8234,6 +8237,7 @@ fn capture_position_preserves_last_valid_joint_pose_when_body_removed() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
 
     // Remove the only box in jointed component B without any intervening placement-reading feature.
@@ -8306,6 +8310,7 @@ fn capture_position_keeps_the_centered_pose_after_a_wall_is_removed() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: Some(Constraint::Center),
+        advanced: None,
     });
 
     // No intervening feature reads the pose. The solve must still see both walls once.
@@ -8402,6 +8407,7 @@ fn capture_position_revolute_joint_on_built_faces_matches_eager_solve() {
         base_values: Some(vec![0.0]),
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
 
     doc.add_feature(
@@ -8515,6 +8521,7 @@ fn capture_position_resolves_sketch_point_joint_when_sketch_appears() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
 
     let mut model = Model::new();
@@ -8649,6 +8656,7 @@ fn capture_position_flushes_joints_for_foreign_revolve_axis_in_adopt() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
     });
 
     let mut model = Model::new();
