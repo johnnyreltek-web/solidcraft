@@ -94,15 +94,21 @@ const MOST_CARRIED_DAMPING: f64 = 1e6;
 
 /// What a drag carries from one frame's reach to the next ([`reach_frame`]): the damping the
 /// frame ended with, so the next frame's few tries start where they are likely to step.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FrameCarry {
     damping: f64,
+    /// Next equivalent pole chart to try; a frame searches only part of the bounded list.
+    pole_seed: usize,
+    /// Each chart learns its own damping, so a singular chart cannot stall a usable one.
+    pole_damping: Vec<f64>,
+    /// Joint identity, canonical end pole and facing for the cached equivalent charts.
+    pole_signature: Vec<(u64, bool, bool)>,
 }
 
 impl Default for FrameCarry {
     /// What a drag's first frame starts with: the damping any reach starts with.
     fn default() -> Self {
-        FrameCarry { damping: START_DAMPING }
+        FrameCarry { damping: START_DAMPING, pole_seed: 0, pole_damping: Vec::new(), pole_signature: Vec::new() }
     }
 }
 
@@ -125,7 +131,7 @@ pub fn reach_frame(doc: &Document, st: &ModelState, r: &Reach, carry: &mut Frame
 
 /// [`reach`] (no `frame`: the nearest pose there is, with what stopped it short) or
 /// [`reach_frame`] (a frame's effort from what the drag carries, nothing explained).
-fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut FrameCarry>) -> Result<Reached, String> {
+fn reach_with(doc: &Document, st: &ModelState, r: &Reach, mut frame: Option<&mut FrameCarry>) -> Result<Reached, String> {
     let active = doc.active_assembly();
     let doc = &*active;
     let explain = frame.is_none();
@@ -272,16 +278,50 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
     // charts keep the current pose and all limits, unlike perturbing the physical assembly.
     if result.as_ref().is_none_or(|res| miss(res) > REACH_TOL) {
         let tilts = super::tilt_coordinates(tree, &vars);
+        let seeds = super::tilt_pole_seeds(&x0, &bounds, &tilts);
+        if let Some(carry) = frame.as_deref_mut() {
+            let signature = tilts
+                .iter()
+                .filter_map(|&([turn, tilt, _], flipped)| {
+                    let angle = *x0.get(tilt)?;
+                    let end = if angle.abs() < 1e-8 {
+                        false
+                    } else if (angle - PI).abs() < 1e-8 {
+                        true
+                    } else {
+                        return None;
+                    };
+                    Some((vars.get(turn)?.0, end, flipped))
+                })
+                .collect::<Vec<_>>();
+            if carry.pole_signature != signature {
+                carry.pole_seed = 0;
+                carry.pole_damping.clear();
+                carry.pole_signature = signature;
+            }
+        }
         let tries = if explain { 64 } else { 8 };
-        let mut retry_damping = if damping.is_finite() { damping.clamp(1e-9, MOST_CARRIED_DAMPING) } else { START_DAMPING };
-        let mut improved = false;
-        for mut trial in super::tilt_pole_seeds(&x0, &bounds, &tilts).into_iter().take(tries) {
+        let first = frame.as_ref().map_or(0, |carry| carry.pole_seed).checked_rem(seeds.len()).unwrap_or(0);
+        if seeds.is_empty()
+            && let Some(carry) = frame.as_deref_mut()
+        {
+            carry.pole_seed = 0;
+            carry.pole_damping.clear();
+        }
+        for offset in 0..tries.min(seeds.len()) {
             if spent.get() > MAX_LOOP_WORK {
                 break;
             }
-            // A frame only gets three damped tries. Retain what unsuccessful charts
-            // learned, otherwise every frame repeats those same insufficient tries.
-            let mut trial_damping = if explain { START_DAMPING } else { retry_damping };
+            let seed = (first + offset).checked_rem(seeds.len()).unwrap_or(0);
+            let Some(mut trial) = seeds.get(seed).cloned() else { continue };
+            // Advance even when this equivalent chart cannot move. Repeating the first
+            // eight forever misses valid mixed charts when several angular mates meet.
+            let mut trial_damping = START_DAMPING;
+            if let Some(carry) = frame.as_deref_mut() {
+                carry.pole_seed = (seed + 1).checked_rem(seeds.len()).unwrap_or(0);
+                carry.pole_damping.resize(seeds.len(), START_DAMPING);
+                trial_damping = carry.pole_damping.get(seed).copied().unwrap_or(START_DAMPING);
+            }
             let candidate = approach(
                 &mut f,
                 &|a, b| stride(asm, &vals, &vars, &paced, &values(a), &values(b)),
@@ -294,8 +334,10 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
                 effort,
                 &mut trial_damping,
             );
-            if trial_damping.is_finite() {
-                retry_damping = retry_damping.max(trial_damping.clamp(1e-9, MOST_CARRIED_DAMPING));
+            if let Some(carry) = frame.as_deref_mut()
+                && let Some(saved) = carry.pole_damping.get_mut(seed)
+            {
+                *saved = if trial_damping.is_finite() { trial_damping.clamp(1e-9, MOST_CARRIED_DAMPING) } else { START_DAMPING };
             }
             if let Some(res) = candidate
                 && result.as_ref().is_none_or(|old| miss(&res) < miss(old) - 1e-9)
@@ -303,19 +345,20 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
                 x = trial;
                 result = Some(res);
                 damping = trial_damping;
-                improved = true;
             }
             if result.as_ref().is_some_and(|res| miss(res) <= REACH_TOL) {
                 break;
             }
         }
-        if !explain && !improved {
-            damping = retry_damping;
-        }
     }
     let res = result.ok_or("a closed loop on its chain is open and can't close (joint.list shows its conflict)")?;
     if let Some(carry) = frame {
         carry.damping = if damping.is_finite() { damping.clamp(1e-9, MOST_CARRIED_DAMPING) } else { START_DAMPING };
+        if miss(&res) <= REACH_TOL {
+            carry.pole_seed = 0;
+            carry.pole_damping.clear();
+            carry.pole_signature.clear();
+        }
     }
     let mut out = Reached::default();
     let point_miss = res.iter().take(3).map(|v| v * v).sum::<f64>().sqrt();

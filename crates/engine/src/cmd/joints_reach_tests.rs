@@ -905,9 +905,26 @@ fn advanced_limit_angle_drag_frames_leave_pole_and_stop_at_upper_limit() {
     let occurrence = occ(&s, "Stick");
     let mut pose = (*s.doc).clone();
     let mut carry = FrameCarry::default();
-    for (degrees, expected) in [(30f64, 30f64), (0., 0.), (-30., 30.), (80., 60.)] {
+    let targets = [
+        (1.0, 0.0, 30f64, 30f64),
+        (1.0, 0.0, 0.0, 0.0),
+        (-1.0, 0.0, 30.0, 30.0),
+        (1.0, 0.0, 0.0, 0.0),
+        (0.0, 1.0, 30.0, 30.0),
+        (1.0, 0.0, 0.0, 0.0),
+        (0.0, -1.0, 30.0, 30.0),
+        (1.0, 0.0, 0.0, 0.0),
+        (1.0, 0.0, 80.0, 60.0),
+    ];
+    for (dx, dy, degrees, expected) in targets {
         let a = degrees.to_radians();
-        let request = Reach { occurrence, point: Vec3::ZERO, to: Vec3::ZERO, axis: Some((Vec3::Z, Vec3::new(a.sin(), 0., a.cos()))), joints: None };
+        let request = Reach {
+            occurrence,
+            point: Vec3::ZERO,
+            to: Vec3::ZERO,
+            axis: Some((Vec3::Z, Vec3::new(dx * a.sin(), dy * a.sin(), a.cos()))),
+            joints: None,
+        };
         for _ in 0..24 {
             super::reach_preview(&mut pose, &state, &request, &mut carry).unwrap();
         }
@@ -916,8 +933,8 @@ fn advanced_limit_angle_drag_frames_leave_pole_and_stop_at_upper_limit() {
         let normal = solidcraft_doc::apply_vector(&world, Vec3::Z);
         assert!(origin.len() < 1e-5, "drag moved anchored origin {origin:?}");
         assert!((normal.z.clamp(-1., 1.).acos().to_degrees() - expected).abs() < 0.05, "drag{degrees}: normal{normal:?}");
-        let signed = expected.copysign(degrees).to_radians();
-        let wanted = Vec3::new(signed.sin(), 0., signed.cos());
+        let angle = expected.to_radians();
+        let wanted = Vec3::new(dx * angle.sin(), dy * angle.sin(), angle.cos());
         assert!(normal.dist(wanted) < 0.001, "drag {degrees}: normal {normal:?}, wanted {wanted:?}");
         assert!(pose.assembly.joints[0].values[4] <= 60f64.to_radians() + 1e-9);
         assert!(pose.assembly.joints[1].values[4] >= 120f64.to_radians() - 1e-9);
