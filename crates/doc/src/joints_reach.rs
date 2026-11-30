@@ -273,11 +273,15 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
     if result.as_ref().is_none_or(|res| miss(res) > REACH_TOL) {
         let tilts = super::tilt_coordinates(tree, &vars);
         let tries = if explain { 64 } else { 8 };
+        let mut retry_damping = if damping.is_finite() { damping.clamp(1e-9, MOST_CARRIED_DAMPING) } else { START_DAMPING };
+        let mut improved = false;
         for mut trial in super::tilt_pole_seeds(&x0, &bounds, &tilts).into_iter().take(tries) {
             if spent.get() > MAX_LOOP_WORK {
                 break;
             }
-            let mut trial_damping = START_DAMPING;
+            // A frame only gets three damped tries. Retain what unsuccessful charts
+            // learned, otherwise every frame repeats those same insufficient tries.
+            let mut trial_damping = if explain { START_DAMPING } else { retry_damping };
             let candidate = approach(
                 &mut f,
                 &|a, b| stride(asm, &vals, &vars, &paced, &values(a), &values(b)),
@@ -290,16 +294,23 @@ fn reach_with(doc: &Document, st: &ModelState, r: &Reach, frame: Option<&mut Fra
                 effort,
                 &mut trial_damping,
             );
+            if trial_damping.is_finite() {
+                retry_damping = retry_damping.max(trial_damping.clamp(1e-9, MOST_CARRIED_DAMPING));
+            }
             if let Some(res) = candidate
                 && result.as_ref().is_none_or(|old| miss(&res) < miss(old) - 1e-9)
             {
                 x = trial;
                 result = Some(res);
                 damping = trial_damping;
+                improved = true;
             }
             if result.as_ref().is_some_and(|res| miss(res) <= REACH_TOL) {
                 break;
             }
+        }
+        if !explain && !improved {
+            damping = retry_damping;
         }
     }
     let res = result.ok_or("a closed loop on its chain is open and can't close (joint.list shows its conflict)")?;

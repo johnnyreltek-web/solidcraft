@@ -723,9 +723,9 @@ mod tests {
         h.frames(2);
         h.step(&json!({"click": {"handle": "dialog:Component:Free:1"}})).unwrap();
         h.frames(2);
-        // Open Origin and Joints sections; verify disambiguated Angle vs joint:Angle handles and Cylindrical Distance handle.
+        // Open Origin and Mates sections; verify disambiguated Angle vs joint:Angle handles and Cylindrical Distance handle.
         h.step(&json!({"click": {"handle": "dialog:section:Origin"}})).unwrap();
-        h.step(&json!({"click": {"handle": "dialog:section:Joints"}})).unwrap();
+        h.step(&json!({"click": {"handle": "dialog:section:Mates"}})).unwrap();
         h.frames(2);
         assert!(crate::scenario::handle_at("dialog:Origin X").is_some());
         assert!(crate::scenario::handle_at("dialog:Origin Y").is_some());
@@ -834,7 +834,7 @@ mod tests {
             let expected = ja_loc.text(key);
             assert!(texts.iter().any(|t| t.contains(expected)), "ja UI missing `{key}` ({expected}): {texts:?}");
         }
-        for literal in ["Origin X", "Origin Y", "Origin Z", "Origin", "Axis", "Joints", "Joint", "Component"] {
+        for literal in ["Origin X", "Origin Y", "Origin Z", "Origin", "Axis", "Joints", "Mates", "Joint", "Component"] {
             assert!(!texts.iter().any(|t| t == literal), "untranslated English `{literal}` rendered in ja UI: {texts:?}");
         }
         assert_eq!(ja_loc.text("ui.capture_position.slide"), "スライド");

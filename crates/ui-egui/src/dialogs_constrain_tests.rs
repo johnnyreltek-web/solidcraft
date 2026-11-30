@@ -486,12 +486,15 @@ fn limit_dialog_keeps_bounds_when_reopened() {
         app.dialog = edit_constraint(&app, id);
         let f = form(&mut app);
         assert_eq!(f.rule, Some(rule));
-        assert_eq!(f.minimum, "5");
-        assert_eq!(f.maximum, "35");
+        let unit = if rule == Constraint::LimitAngle { "deg" } else { "mm" };
+        let minimum = format!("5 {unit}");
+        let maximum = format!("35 {unit}");
+        assert_eq!(f.minimum, minimum);
+        assert_eq!(f.maximum, maximum);
         let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
         assert_eq!(cmds[0].0, "assembly.constraint.edit");
-        assert_eq!(cmds[0].1["min"], "5");
-        assert_eq!(cmds[0].1["max"], "35");
+        assert_eq!(cmds[0].1["min"], minimum);
+        assert_eq!(cmds[0].1["max"], maximum);
     }
 }
 

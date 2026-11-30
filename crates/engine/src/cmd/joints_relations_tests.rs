@@ -1313,7 +1313,7 @@ fn advanced_limit_distance_preserves_in_range_pose_and_lateral_freedom() {
 #[test]
 fn advanced_limit_angle_keeps_translation_and_full_in_range_orientation() {
     let mut s = advanced_pair();
-    run(&mut s, "occurrence.move", json!({"occurrence":"Follower","axis":[1,0,0],"angle":60,"origin":[0,0,0]}));
+    run(&mut s, "occurrence.move", json!({"occurrence":"Follower","axis":[1,0,0],"angle":"60 deg","origin":[0,0,0]}));
     run(&mut s, "occurrence.move", json!({"occurrence":"Follower","translate":[3,7,11]}));
     let before = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(|p| place(&s, "Follower", p));
     let r = constrain(
@@ -1402,9 +1402,11 @@ fn advanced_limit_angle_closes_loop_from_parallel_pole_and_respects_bounds() {
         assert!((limit.values[4].to_degrees() - f64::from(angle)).abs() < 1e-4, "{:?}", limit.values);
         assert!((s.doc.assembly.joints[1].values[4].to_degrees() - (180.0 - f64::from(angle))).abs() < 1e-4);
     }
-    let before = s.doc.assembly.joints[0].values[4];
     let r = run(&mut s, "joint.drive", json!({"joint":"Hinge","value":80}));
-    assert!(!clean(&r) || (s.doc.assembly.joints[0].values[4] - before).abs() < 1e-6, "{r}");
+    assert!(clean(&r), "the assembly stays closed at its reachable limit: {r}");
+    assert!(r["stopped_by_loop"].is_object(), "the unreachable request is explicitly reported: {r}");
+    assert!(r["held"].as_array().is_some_and(|held| !held.is_empty()), "{r}");
+    assert!((s.doc.assembly.joints[0].values[4].to_degrees() - 60.0).abs() < 0.01, "{r}");
     assert!(s.doc.assembly.joints[0].values[4] <= 60f64.to_radians() + 1e-9);
 }
 
