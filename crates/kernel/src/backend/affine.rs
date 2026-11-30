@@ -23,6 +23,14 @@ fn axis_refused(e: solidcore_ops::Error) -> AxisRefusal {
 }
 
 impl Affine for Solidcore {
+    fn plane_pair_width(&self, a: [f64; 3], a_normal: [f64; 3], b: [f64; 3], b_normal: [f64; 3]) -> Result<f64, AffineRefused> {
+        ops::plane_pair_width(a, a_normal, b, b_normal).map_err(refused)
+    }
+
+    fn straight_slot_frame(&self, a: &Matrix, a_radius: f64, b: &Matrix, b_radius: f64) -> Result<(Matrix, f64, f64), AffineRefused> {
+        ops::straight_slot_frame(a, a_radius, b, b_radius).map_err(refused)
+    }
+
     fn linear_determinant(&self, matrix: &Matrix) -> f64 {
         ops::linear_determinant(matrix)
     }

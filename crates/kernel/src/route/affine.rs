@@ -10,6 +10,20 @@ pub use solidcraft_kernel_api::affine::{AffineRefused, AxisRefusal, Matrix, Offs
 use super::{Which, which};
 use crate::backend::Solidcore;
 
+/// Perpendicular separation of two distinct parallel planes, regardless of normal sense.
+pub fn plane_pair_width(a: [f64; 3], a_normal: [f64; 3], b: [f64; 3], b_normal: [f64; 3]) -> Result<f64, AffineRefused> {
+    match which(OpKind::Affine) {
+        Which::Solidcore => Solidcore.plane_pair_width(a, a_normal, b, b_normal),
+    }
+}
+
+/// Centered frame, end-axis separation and common radius of two straight-slot end supports.
+pub fn straight_slot_frame(a: &Matrix, a_radius: f64, b: &Matrix, b_radius: f64) -> Result<(Matrix, f64, f64), AffineRefused> {
+    match which(OpKind::Affine) {
+        Which::Solidcore => Solidcore.straight_slot_frame(a, a_radius, b, b_radius),
+    }
+}
+
 /// Signed volume scale of the linear part.
 pub fn linear_determinant(matrix: &Matrix) -> f64 {
     match which(OpKind::Affine) {

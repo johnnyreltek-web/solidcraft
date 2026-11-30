@@ -45,6 +45,10 @@ pub struct SquareFaceLevel {
 
 /// The placement maths of one kernel ([`crate::OpKind::Affine`]).
 pub trait Affine: Backend {
+    /// Perpendicular separation of two distinct parallel planes, regardless of normal sense.
+    fn plane_pair_width(&self, a: [f64; 3], a_normal: [f64; 3], b: [f64; 3], b_normal: [f64; 3]) -> Result<f64, AffineRefused>;
+    /// Centered frame, end-axis separation and common radius of two straight-slot end supports.
+    fn straight_slot_frame(&self, a: &Matrix, a_radius: f64, b: &Matrix, b_radius: f64) -> Result<(Matrix, f64, f64), AffineRefused>;
     /// Signed volume scale of the linear part.
     fn linear_determinant(&self, matrix: &Matrix) -> f64;
     /// Unit direction with the input sense; none for a zero or non-finite direction.
