@@ -403,9 +403,6 @@ pub enum MemberProfile {
     },
 }
 
-// A snapshot is fixed geometry: validation rejects all external references and expressions.
-impl crate::walk::Walk for Box<solidcraft_sketch::Sketch> {}
-
 /// The command representation of a reusable section. The same validation applies when a
 /// saved feature is evaluated, so hand-edited files cannot introduce sketch dependencies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
