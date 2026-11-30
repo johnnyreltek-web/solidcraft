@@ -238,14 +238,14 @@ fn eyes_hide_and_show_joints_and_the_folder_keeps_their_state() {
 
     // The folder's eye is its own: hiding it hides every glyph without changing a joint's
     // eye, and showing it brings back what was shown before (Hinge stays hidden).
-    click(&mut h, "eye:Joints");
+    click(&mut h, "eye:Mates");
     assert!(drawn(&h).is_empty());
     assert!(!h.app.session.joint_visible(hinge) && h.app.session.joint_visible(glue));
     click(&mut h, "eye:Hinge");
     assert!(drawn(&h).is_empty(), "a joint shown in a hidden folder stays undrawn");
     assert!(h.app.session.folder_hidden("c0/joints"), "a joint's eye doesn't change the folder's");
     click(&mut h, "eye:Hinge");
-    click(&mut h, "eye:Joints");
+    click(&mut h, "eye:Mates");
     assert_eq!(drawn(&h), [(glue, false)]);
     // Hiding every joint leaves the folder shown.
     click(&mut h, "eye:Glue");
@@ -346,7 +346,7 @@ fn each_placement_lists_the_joints_that_attach_it() {
 
     // The folders start closed: only the root's lists rows.
     let rows = |label: &str| crate::browser::drawn_rows().into_iter().filter(|r| r.0 == label).map(|r| r.1.center().y).collect::<Vec<_>>();
-    assert_eq!(rows("Joints").len(), 4, "the root's Joints folder and one per placement");
+    assert_eq!(rows("Mates").len(), 4, "the root's Joints folder and one per placement");
     assert_eq!(rows("Hinge").len(), 1);
 
     // Opened, B's folder lists Hinge a second time, below the root's.
@@ -389,7 +389,7 @@ fn each_placement_lists_the_joints_that_attach_it() {
     h.frames(3);
     assert!(h.app.session.doc.assembly.joints.iter().all(|j| j.id != hinge));
     assert!(listed(&h, b).is_empty());
-    assert_eq!(rows("Joints").len(), 3, "the root's, A's and C's");
+    assert_eq!(rows("Mates").len(), 3, "the root's, A's and C's");
 }
 
 mod delete {

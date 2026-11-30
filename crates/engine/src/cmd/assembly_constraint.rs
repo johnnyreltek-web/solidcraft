@@ -18,20 +18,21 @@ const CREATE_CONTRACT: TypedContract<CreateConstraintParams> = TypedContract::ne
 const EDIT_CONTRACT: TypedContract<EditConstraintParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
-    CommandSpec::new("assembly.constraint.create", "Constrain", crate::checked!("assembly.constraint.create", create))
+    CommandSpec::new("assembly.constraint.create", "Mate", crate::checked!("assembly.constraint.create", create))
         .at("SOLID", "ASSEMBLE")
         .icon("constrain")
+        .key("J")
         .contract(&CREATE_CONTRACT)
         .output(output_schema_for::<JointAddedResult>)
         .params(
             "type: mate|flush|distance|concentric|insert|parallel|perpendicular|angle|tangent|point_on_axis|center (a between-faces reference midway between two faces); a, b: references, as joint.create's \
          origins (a planar face or a datum plane for a plane, a round face, circle or axis for an axis, a point; b moves); offset?: the gap (mm or an expression; needed for distance); \
-         angle?: deg or an expression (needed for angle); flip?: turn b over; name? (default: the rule and a number, Mate1); quiet?. \
+         angle?: deg or an expression (needed for angle); lock_rotation?: bool (concentric only: keep its rotation, allow axial travel); flip?: turn b over; name? (default: the rule and a number, Mate1); quiet?. \
          Kept as a joint of the kind the rule needs (mate, flush and center planar, distance planar or point on plane, concentric cylindrical, \
          insert revolute, tangent line on plane, point on axis point on line), made where the parts are, so b moves no further than the \
          rule needs → joint, name, dof, conflicts, fixed as joint.create",
         ),
-    CommandSpec::new("assembly.constraint.edit", "Edit Constraint", crate::checked!("assembly.constraint.edit", edit))
+    CommandSpec::new("assembly.constraint.edit", "Edit Mate", crate::checked!("assembly.constraint.edit", edit))
         .icon("edit")
         .contract(&EDIT_CONTRACT)
         .output(output_schema_for::<EditJointResult>)
@@ -39,7 +40,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "constraint: id|name (a joint made with assembly.constraint.create); type?: a rule as assembly.constraint.create takes it \
              (the references it has must fit it; the gap carries over); offset?: the gap (mm or an expression); angle?: an angle \
              rule's angle; flip?: true turns b over (from the new rule's way after a type change, else from how it faces now); \
-             name?; suppressed?; quiet?. Changed as joint.edit changes a joint: its values start again where its parts are \
+             lock_rotation?: bool (concentric only, omit to keep); name?; suppressed?; quiet?. Changed as joint.edit changes a joint: its values start again where its parts are \
              → conflicts, errors, dof, fixed as joint.edit",
         ),
 ];
@@ -135,16 +136,48 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
             q.insert(key.into(), v.clone());
         }
     }
+    let lock = bool_(p, "lock_rotation");
+    let next = c.unwrap_or(was);
+    if lock.is_some() && next != Constraint::Concentric {
+        return Err(bad(cmd, "lock_rotation is only available for concentric mates"));
+    }
+    let locked = next == Constraint::Concentric && lock.unwrap_or(was == next && j.kind == JointKind::Slider);
+    let lock_changes = next == Constraint::Concentric && locked != (j.kind == JointKind::Slider);
+    if lock_changes
+        && (s.doc.assembly.links.iter().any(|link| link.a == id || link.b == id)
+            || j.limits.iter().any(Option::is_some)
+            || j.exprs.values.iter().any(Option::is_some)
+            || j.dynamics.iter().any(Option::is_some)
+            || j.captured.is_some()
+            || j.base_values.is_some()
+            || s.doc.assembly.studies.iter().any(|study| study.keys.iter().any(|key| key.joint == id)))
+    {
+        return Err(bad(
+            cmd,
+            "remove motion links, limits, driven expressions, dynamics, captured positions and motion-study keys before changing the rotation lock",
+        ));
+    }
+    let c = c.or_else(|| lock.filter(|_| lock_changes).map(|_| next));
     let turn = bool_(p, "flip") == Some(true);
     let mut swap = false;
     if let Some(c) = c {
-        let rule = kept(c, &j.a, &j.b, cmd)?;
+        let mut rule = kept(c, &j.a, &j.b, cmd)?;
+        if locked {
+            rule.kind = JointKind::Slider;
+        }
         let (a, b) = if rule.swap { (&j.b, &j.a) } else { (&j.a, &j.b) };
         if c == Constraint::Angle && p.get("angle").is_none() && j.kind != JointKind::Angle {
             return Err(bad(cmd, "angle needs `angle`"));
         }
         check_round(s, c, b, cmd)?;
         let flip = facing(s, &rule, a, b, turn, cmd)?;
+        if locked && j.kind != JointKind::Slider {
+            // Measure the current twist in the new reference frame before removing that DOF.
+            let cylinder = Joint { kind: JointKind::Cylindrical, a: a.clone(), b: b.clone(), flip, angle: 0.0, ..j.clone() };
+            let values = solidcraft_doc::joints::relation_values(&s.doc, &s.model.state(), &cylinder)
+                .ok_or_else(|| bad(cmd, "could not resolve the concentric mate's rotation"))?;
+            q.insert("angle".into(), json!(values.first().copied().unwrap_or(0.0).to_degrees()));
+        }
         q.insert("type".into(), serde_json::to_value(rule.kind).map_err(|e| bad(cmd, e.to_string()))?);
         q.insert("flip".into(), json!(flip));
         // The gap carries over to the new rule.
@@ -182,6 +215,9 @@ fn default_name(s: &Session, c: Constraint) -> String {
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "assembly.constraint.create";
     let c = str_(p, "type").and_then(Constraint::parse).ok_or_else(|| bad(cmd, CONSTRAINT_MESSAGE))?;
+    if p.get("lock_rotation").is_some() && c != Constraint::Concentric {
+        return Err(bad(cmd, "lock_rotation is only available for concentric mates"));
+    }
     let a = origin_param(s, p.get("a"), cmd)?;
     let b = origin_param(s, p.get("b"), cmd)?;
     // The numbers are read before the references are checked, in the order the contract reads them.
@@ -226,5 +262,13 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`offset` must be finite"));
     }
     j.constraint = Some(c);
+    if c == Constraint::Concentric && bool_(p, "lock_rotation") == Some(true) {
+        let values = solidcraft_doc::joints::relation_values(&s.doc, &s.model.state(), &j).unwrap_or_else(|| j.values.clone());
+        j.angle += values.first().copied().unwrap_or(0.0);
+        j.exprs.angle = None;
+        j.kind = JointKind::Slider;
+        j.values = vec![values.get(1).copied().unwrap_or(0.0)];
+        j.limits = vec![None];
+    }
     add_joint(s, j, &q)
 }

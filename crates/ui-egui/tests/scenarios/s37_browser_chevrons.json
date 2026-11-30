@@ -551,24 +551,24 @@
  {
   "expect": {
    "shown_handles": [
-    "fold:Joints"
+    "fold:Mates"
    ]
   }
  },
  {
   "click": {
-   "handle": "fold:Joints"
+   "handle": "fold:Mates"
   }
  },
  {
   "click": {
-   "handle": "fold:Joints"
+   "handle": "fold:Mates"
   }
  },
  {
   "expect": {
    "shown_handles": [
-    "fold:Joints"
+    "fold:Mates"
    ]
   }
  }

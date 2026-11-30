@@ -1096,3 +1096,68 @@ fn concentric_and_flush_on_fasteners_in_large_loop_group_do_not_jump_to_six_dof(
         assert_eq!(dof_of(&list, &s, "Fastener15"), Some(want_both), "fixed={fixed_plate_a}: {list}");
     }
 }
+
+/// A concentric mate locks the collar's current turn without consuming its axial travel.
+#[test]
+fn concentric_mate_rotation_lock_preserves_pose_and_survives_save_edit_and_undo() {
+    let mut s = Session::default();
+    for (name, base) in [("Shaft", [0, 0, 0]), ("Collar", [50, 10, 30])] {
+        run(&mut s, "component.create", json!({"name": name}));
+        run(&mut s, "solid.cylinder", json!({"base": base, "axis": [0,0,1], "radius": 5, "height": 20, "operation": "new"}));
+        run(&mut s, "component.activate", json!({"component": "root"}));
+    }
+    run(&mut s, "occurrence.ground", json!({"occurrence": "Shaft", "grounded": true}));
+    let r = constrain(
+        &mut s,
+        "concentric",
+        json!({"occurrence":"Shaft", "circle":[5,0,20]}),
+        json!({"occurrence":"Collar", "circle":[55,10,30]}),
+        json!({}),
+    );
+    assert_eq!(dof_of(&r, &s, "Collar"), Some(2));
+    let id = r["joint"].clone();
+    run(&mut s, "joint.drive", json!({"joint":id, "index":0, "value":37}));
+    let before = place(&s, "Collar", Vec3::new(55.0, 10.0, 30.0));
+    run(&mut s, "joint.limits", json!({"joint":id, "min":0, "max":60}));
+    let limited = s.doc.to_json();
+    assert!(s.execute("assembly.constraint.edit", &json!({"constraint":id, "lock_rotation":true})).is_err());
+    assert_eq!(s.doc.to_json(), limited, "a rejected lock must not reinterpret angular limits as travel");
+    run(&mut s, "joint.limits", json!({"joint":id}));
+    let r = edit_rule(&mut s, json!({"constraint":id, "lock_rotation":true}));
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Collar"), Some(1), "{r}");
+    assert!(near(before, place(&s, "Collar", Vec3::new(55.0, 10.0, 30.0)), 1e-6), "locking must not rotate or translate the collar");
+    let saved = s.doc.to_json();
+    let doc = solidcraft_doc::Document::from_json(&saved).unwrap();
+    assert_eq!(doc.assembly.joints[0].kind, solidcraft_doc::joints::JointKind::Slider);
+    // Renaming or explicitly selecting concentric again must retain the lock.
+    let r = edit_rule(&mut s, json!({"constraint":id, "type":"concentric", "name":"Collar mate"}));
+    assert_eq!(dof_of(&r, &s, "Collar"), Some(1));
+    let r = edit_rule(&mut s, json!({"constraint":id, "lock_rotation":false}));
+    assert_eq!(dof_of(&r, &s, "Collar"), Some(2));
+    assert!(near(before, place(&s, "Collar", Vec3::new(55.0, 10.0, 30.0)), 1e-6));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.assembly.joints[0].kind, solidcraft_doc::joints::JointKind::Slider);
+    let z = place(&s, "Collar", Vec3::new(50.0, 10.0, 30.0)).z;
+    let initial = s.doc.assembly.joints[0].values[0];
+    run(&mut s, "joint.drive", json!({"joint":id, "index":0, "value":initial+12.0}));
+    assert!((place(&s, "Collar", Vec3::new(50.0, 10.0, 30.0)).z - z - 12.0).abs() < 1e-6);
+    let bottom = place(&s, "Collar", Vec3::new(50.0, 10.0, 30.0));
+    let r = constrain(
+        &mut s,
+        "mate",
+        json!({"occurrence":"Shaft", "face":[0,0,20]}),
+        json!({"occurrence":"Collar", "face":[bottom.x,bottom.y,bottom.z]}),
+        json!({}),
+    );
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Collar"), Some(0), "a seated, rotation-locked collar is fully constrained: {r}");
+}
+
+#[test]
+fn rotation_lock_is_refused_atomically_for_other_mates() {
+    let mut s = panel();
+    let before = s.doc.to_json();
+    assert!(s.execute("assembly.constraint.create", &json!({"type":"mate", "a":"Top", "b":"Bottom", "lock_rotation":true})).is_err());
+    assert_eq!(s.doc.to_json(), before);
+}

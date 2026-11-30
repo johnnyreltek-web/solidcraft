@@ -55,7 +55,6 @@ pub(crate) mod constraint;
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("joint.origin", "Joint Origin", crate::checked!("joint.origin", joint_origin)).begins_edit()
-        .at("SOLID", "CREATE")
         .icon("joint_origin")
         .contract(&ORIGIN_CONTRACT)
         .output(output_schema_for::<MakeJointOriginResult>)
@@ -68,9 +67,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(crate::schema::output_schema_for::<crate::schema::joints::OriginFrameResult>)
         .params("origin: a named joint origin; frame: bool: robot exports write it as a frame of its own (a tool tip, a sensor mount)"),
     CommandSpec::new("joint.create", "Joint", crate::checked!("joint.create", joint)).begins_edit()
-        .at("SOLID", "ASSEMBLE")
         .icon("joint")
-        .key("J")
         .contract(&CREATE_CONTRACT)
         .output(output_schema_for::<JointAddedResult>)
         .params(
@@ -87,7 +84,6 @@ pub static COMMANDS: &[CommandSpec] = &[
          expression no longer works out (a parameter deleted) is left out of the solve with the reason in its errors",
     ),
     CommandSpec::new("joint.as_built", "As-Built Joint", crate::checked!("joint.as_built", as_built)).begins_edit()
-        .at("SOLID", "ASSEMBLE")
         .icon("as_built")
         .contract(&AS_BUILT_CONTRACT)
         .output(output_schema_for::<JointAddedResult>)

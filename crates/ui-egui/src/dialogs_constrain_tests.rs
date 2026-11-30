@@ -414,3 +414,27 @@ fn the_freedom_line_follows_the_moving_part() {
     assert_eq!(held_and_moving(&r, Some(Constraint::Mate)), (3, 7));
     assert_eq!(held_and_moving(&r, None), (3, 7));
 }
+
+#[test]
+fn concentric_mate_dialog_loads_and_releases_rotation_lock() {
+    let mut app = plate_and_block();
+    let r = app
+        .run(
+            "assembly.constraint.create",
+            json!({"type":"concentric", "a":{"occurrence":"Plate:1", "axis":"Z"}, "b":{"occurrence":"Block:1", "axis":"Z"}, "lock_rotation":true}),
+        )
+        .unwrap();
+    let id = r["joint"].as_u64().unwrap();
+    let block = occ(&app, "Block:1");
+    assert_eq!(r["dof"].as_array().unwrap().iter().find(|d| d["occurrence"] == block).unwrap()["dof"], 1);
+    app.dialog = edit_constraint(&app, id);
+    assert!(form(&mut app).lock_rotation);
+    let (text, _) = shown(&mut app);
+    assert!(text.iter().any(|t| t == "Lock rotation"), "{text:?}");
+    form(&mut app).lock_rotation = false;
+    let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
+    assert_eq!(cmds[0].0, "assembly.constraint.edit");
+    assert_eq!(cmds[0].1["lock_rotation"], false);
+    app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+    assert_eq!(app.session.doc.assembly.joints[0].kind, joints::JointKind::Cylindrical);
+}

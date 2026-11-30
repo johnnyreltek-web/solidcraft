@@ -297,7 +297,7 @@ fn quick_menu_loading_bounds_and_deduplicates_commands_and_preserves_an_empty_me
     config.load(&json!({"sketch":["sketch.line","sketch.line",null,"missing.command","ui.quick_menu","ui.palette"],"part":[]}));
     assert_eq!(config.tools(Context::Sketch), ["sketch.line"]);
     assert!(config.tools(Context::Part).is_empty(), "an intentionally empty menu stays empty");
-    assert!(config.tools(Context::Assembly).contains(&"joint.create".to_string()));
+    assert!(config.tools(Context::Assembly).contains(&"assembly.constraint.create".to_string()));
     let saved = config.prefs();
     let mut restored = Config::default();
     restored.load(&saved);
@@ -500,4 +500,15 @@ fn quick_menu_drag_scrolls_to_the_end_of_a_long_list() {
     let mut expected = original[1..].to_vec();
     expected.push(original[0].clone());
     assert_eq!(h.app.quick_menu.tools(Context::Part), expected);
+}
+
+#[test]
+fn saved_joint_menu_entries_migrate_to_mates_without_changing_other_tools() {
+    let mut config = Config::default();
+    config.load(&json!({"assembly":["component.create", "joint.create", "joint.as_built", "joint.origin", "assembly.constraint.create", "occurrence.move"], "part":["solid.extrude"]}));
+    assert_eq!(config.tools(Context::Assembly), ["component.create", "assembly.constraint.create", "joint.rigid_group", "occurrence.move"]);
+    assert_eq!(config.tools(Context::Part), ["solid.extrude"]);
+    let saved = config.prefs();
+    config.load(&saved);
+    assert_eq!(config.prefs(), saved);
 }

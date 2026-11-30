@@ -807,6 +807,9 @@ pub struct CreateConstraintParams {
     /// is against, a flush along, the others as the parts face now.
     #[serde(default)]
     pub flip: Option<bool>,
+    /// Concentric only: lock the current relative rotation, leaving axial travel free.
+    #[serde(default)]
+    pub lock_rotation: Option<bool>,
     /// The constraint's name. Default: the rule and the first free number (Mate1).
     #[serde(default)]
     pub name: Option<String>,
@@ -819,6 +822,7 @@ impl<'de> Deserialize<'de> for CreateConstraintParams {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let m = keys(d)?;
         Ok(CreateConstraintParams {
+            lock_rotation: flag(&m, "lock_rotation")?,
             kind: given(&m, "type", ConstraintTypeParam::read)?,
             a: given(&m, "a", JointOriginArg::read)?,
             b: given(&m, "b", JointOriginArg::read)?,
@@ -851,6 +855,9 @@ pub struct EditConstraintParams {
     /// True turns b over: from the new rule's way after a type change, else from how it faces now.
     #[serde(default, deserialize_with = "present")]
     pub flip: Option<bool>,
+    /// Concentric only: lock or release rotation. Omitted keeps the current lock.
+    #[serde(default, deserialize_with = "present")]
+    pub lock_rotation: Option<bool>,
     /// The constraint's new name, at most 128 characters once surrounding spaces are cut (the
     /// constraint's own name is taken whatever its length). Blank text changes nothing.
     #[serde(default, deserialize_with = "present")]

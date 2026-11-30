@@ -39,8 +39,11 @@ fn schemas_and_the_key_check_agree() {
             "values",
         ],
     );
-    assert_keys(input_schema_for::<EditConstraintParams>(), &["angle", "constraint", "flip", "name", "offset", "quiet", "suppressed", "type"]);
-    assert_keys(input_schema_for::<CreateConstraintParams>(), &["a", "angle", "b", "flip", "name", "offset", "quiet", "type"]);
+    assert_keys(
+        input_schema_for::<EditConstraintParams>(),
+        &["angle", "constraint", "flip", "lock_rotation", "name", "offset", "quiet", "suppressed", "type"],
+    );
+    assert_keys(input_schema_for::<CreateConstraintParams>(), &["a", "angle", "b", "flip", "lock_rotation", "name", "offset", "quiet", "type"]);
     assert_keys(input_schema_for::<AsBuiltJointParams>(), &["a", "at", "b", "limits", "name", "quiet", "type", "value", "values"]);
     assert_keys(input_schema_for::<DriveJointParams>(), &["continuous", "index", "joint", "quiet", "stop_at_budget", "value", "values"]);
     assert_keys(input_schema_for::<JointLimitsParams>(), &["index", "joint", "max", "min", "quiet"]);
@@ -752,6 +755,8 @@ fn the_schemas_take_what_the_handlers_read() {
             (json!({}), false),
             (json!({"constraint": "Mate1", "type": 5}), false),
             (json!({"constraint": "Mate1", "flip": 1}), false),
+            (json!({"constraint": "Mate1", "lock_rotation": true}), true),
+            (json!({"constraint": "Mate1", "lock_rotation": "true"}), false),
             (json!({"constraint": "Mate1", "joint": "Mate1"}), false),
         ],
     );

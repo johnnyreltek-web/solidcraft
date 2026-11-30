@@ -74,8 +74,8 @@ impl Context {
             Self::Assembly => &[
                 "component.insert_design",
                 "component.create",
-                "joint.create",
-                "joint.as_built",
+                "assembly.constraint.create",
+                "joint.rigid_group",
                 "occurrence.move",
                 "occurrence.ground",
                 "joint.drive",
@@ -115,7 +115,17 @@ impl Config {
         for context in Context::ALL {
             if let Some(rows) = value.get(context.key()).and_then(Value::as_array) {
                 let mut list = Vec::new();
-                for id in rows.iter().take(256).filter_map(Value::as_str).filter(|id| id.len() <= 256 && allowed(id)) {
+                for id in rows
+                    .iter()
+                    .take(256)
+                    .filter_map(Value::as_str)
+                    .map(|id| match id {
+                        "joint.create" | "joint.origin" => "assembly.constraint.create",
+                        "joint.as_built" => "joint.rigid_group",
+                        _ => id,
+                    })
+                    .filter(|id| id.len() <= 256 && allowed(id))
+                {
                     if !list.iter().any(|old| old == id) && list.len() < MAX_TOOLS {
                         list.push(id.to_owned());
                     }

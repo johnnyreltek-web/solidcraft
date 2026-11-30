@@ -114,7 +114,7 @@ fn typing_keeps_the_matches_with_their_parents() {
     let (b3, b4, w) = (occurrence(&h, 0, "Bolt M20:3"), occurrence(&h, 0, "Bolt M20:4"), occurrence(&h, 0, "Washer M20:1"));
     // The seven placements, and the two columns that hold four of them.
     assert_eq!(placements(), [vec![c1], vec![c1, b1], vec![c1, b2], vec![c2], vec![c2, b1], vec![c2, b2], vec![b3], vec![b4], vec![w]]);
-    for gone in ["Document Settings", "Origin", "Named Views", "Base plate", "Bolt holes", "Bolt line", "Bolt shank", "Joints", "Bodies"] {
+    for gone in ["Document Settings", "Origin", "Named Views", "Base plate", "Bolt holes", "Bolt line", "Bolt shank", "Mates", "Bodies"] {
         assert_eq!(count(gone), 0, "{gone} doesn't match `m20`");
     }
     assert!(handle_at("browser:search:select-all").is_some());
@@ -147,7 +147,7 @@ fn the_count_is_the_matching_rows() {
     search(&mut h, "thread");
     assert_eq!((total(&h), count("Thread profile")), (6, 6));
     search(&mut h, "seat");
-    assert_eq!((total(&h), count("Washer seat"), count("Joints")), (1, 1, 1));
+    assert_eq!((total(&h), count("Washer seat"), count("Mates")), (1, 1, 1));
     for text in ["bolt", "m20", "*", "?olumn*", "washer", "e"] {
         search(&mut h, text);
         assert_eq!(total(&h), find(&h.app.session, Pattern::new(text).as_ref(), &[]).total, "{text}");
@@ -589,13 +589,13 @@ fn groups_list_only_what_holds_a_match() {
 fn a_placement_lists_no_joints_during_a_search() {
     let mut h = assembly();
     let bolt = occurrence(&h, 0, "Bolt M20:3");
-    assert!(handle_at("row:Joints").is_some());
+    assert!(handle_at("row:Mates").is_some());
     // The bolt holds a match, so its row is open.
     search(&mut h, "bolt");
     assert!(placements().contains(&vec![bolt]));
-    assert_eq!(count("Joints"), 0);
+    assert_eq!(count("Mates"), 0);
     search(&mut h, "washer seat");
-    assert_eq!((count("Joints"), count("Washer seat")), (1, 1));
+    assert_eq!((count("Mates"), count("Washer seat")), (1, 1));
 }
 
 #[test]

@@ -507,7 +507,7 @@ const CONFIGURE: &[&str] = &["parameters.change", "config.table", "config.config
 /// itself after every edit, so a Solve button (and the search hit for it) only confuses; drawn 3D
 /// points are moved with the triad that appears when one is clicked, not a Move button. People
 /// reset every toolbar tab from Customize Toolbar, which asks first; the command never asks.
-pub const AGENT_ONLY: &[&str] = &["sketch.solve", "sketch.move3d", "view.toolbar_reset_all"];
+pub const AGENT_ONLY: &[&str] = &["joint.create", "joint.as_built", "joint.origin", "sketch.solve", "sketch.move3d", "view.toolbar_reset_all"];
 
 pub const SECTIONS: &[Section] = &[
     Section {
@@ -662,13 +662,10 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "ASSEMBLE",
         panel: "JOINTS",
-        promoted: 4,
+        promoted: 2,
         ids: &[
-            "joint.create",
-            "joint.as_built",
-            "joint.origin",
-            "joint.rigid_group",
             "assembly.constraint.create",
+            "joint.rigid_group",
             "joint.limits",
             "joint.gear",
             "joint.rack_pinion",
@@ -1081,7 +1078,7 @@ pub fn panels(tab: &str) -> Vec<&'static str> {
 }
 
 pub fn destination(c: &CommandSpec) -> Option<(&'static str, &'static str)> {
-    if c.id.starts_with("render.") || c.tab.starts_with("RENDER") || c.id == "view.shots_strip" {
+    if AGENT_ONLY.contains(&c.id) || c.id.starts_with("render.") || c.tab.starts_with("RENDER") || c.id == "view.shots_strip" {
         return None;
     }
     legacy_render_destination(c).filter(|(tab, _)| !tab.starts_with("RENDER"))
@@ -1414,7 +1411,7 @@ pub fn legacy_buttons(tab: &str, panel: &str) -> Vec<&'static str> {
         ("SKETCH", "PATTERN") => (&["sketch.mirror", "sketch.pattern.rectangular", "sketch.pattern.circular"], 3, tab),
         ("SKETCH", "CONSTRAINTS") => (&[], 6, tab),
         ("SOLID", "CONFIGURE") => (&["parameters.change", "config.table"], 2, tab),
-        ("SOLID" | "SHEET METAL" | "PLASTIC", "ASSEMBLE") => (&["component.create", "joint.create", "joint.as_built"], 3, tab),
+        ("SOLID" | "SHEET METAL" | "PLASTIC", "ASSEMBLE") => (&["component.create", "assembly.constraint.create", "joint.rigid_group"], 3, tab),
         ("SHEET METAL", "CREATE") => (&["sketch.create", "sheet.flange", "sheet.flat_pattern"], 3, tab),
         ("SHEET METAL", "MODIFY") => (&["sheet.manage_rules", "sheet.unfold"], 2, tab),
         ("PLASTIC", "SETUP") => (&["plastic.manage_rules", "plastic.assign_rule"], 2, tab),
@@ -2103,15 +2100,16 @@ mod tests {
         assert_eq!(plain.iter().map(|(_, c)| c.id).collect::<Vec<_>>(), commands.iter().map(|c| c.id).collect::<Vec<_>>());
     }
 
-    /// The Joints section's buttons stay as they were when Constrain joined it (#6061): Constrain
-    /// is in the section's menu, after the four promoted commands, so no one's default ribbon changes.
+    /// Mate authoring is primary; old joint creation remains an engine compatibility command.
     #[test]
-    fn constrain_joins_the_joints_menu_without_changing_its_buttons() {
+    fn mates_replace_joint_authoring_in_the_ribbon() {
         let specs = solidcraft_engine::command_specs();
         let (commands, count) = layout("ASSEMBLE", "JOINTS", &specs).unwrap();
         let ids: Vec<&str> = commands.iter().map(|c| c.id).collect();
-        assert_eq!(ids.get(..count), Some(&["joint.create", "joint.as_built", "joint.origin", "joint.rigid_group"][..]), "{ids:?}");
-        assert!(ids.iter().skip(count).any(|id| *id == "assembly.constraint.create"), "{ids:?}");
+        assert_eq!(ids.get(..count), Some(&["assembly.constraint.create", "joint.rigid_group"][..]), "{ids:?}");
+        for old in ["joint.create", "joint.as_built", "joint.origin"] {
+            assert!(!ids.contains(&old), "{ids:?}");
+        }
     }
 
     #[test]
@@ -2606,7 +2604,7 @@ mod tests {
         let specs = solidcraft_engine::command_specs();
         let ids = |tab, panel| layout(tab, panel, &specs).unwrap().0.iter().map(|c| c.id).collect::<Vec<_>>();
         let joints = ids("ASSEMBLE", "JOINTS");
-        assert_eq!(joints.first().copied(), Some("joint.create"));
+        assert_eq!(joints.first().copied(), Some("assembly.constraint.create"));
         assert!(ids("ASSEMBLE", "MOTION").contains(&"joint.drive"));
         assert!(ids("ASSEMBLE", "COMPONENTS").contains(&"component.create"));
         let sheet = ids("SHEET METAL", "CREATE");

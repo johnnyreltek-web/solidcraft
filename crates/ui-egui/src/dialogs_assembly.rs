@@ -432,7 +432,7 @@ impl Asm {
                 _ => "SCREW",
             },
             Asm::Cam(_) => "CAM",
-            Asm::Constrain(_) => "CONSTRAIN",
+            Asm::Constrain(_) => "constrain.mate_title",
             Asm::Interference { .. } => "INTERFERENCE",
             Asm::Trace(_) => "MOTION TRACE",
         }
@@ -4063,7 +4063,7 @@ pub fn browser_joints(app: &mut SolveApp, rows: &mut crate::ui_kit::browser::Row
             fold: Some(open),
             eye: Some(folder_shown),
             icon: "folder",
-            label: "Joints",
+            label: solidcraft_ui_text::tr("ui.joints"),
             dim: !folder_shown || searching,
             ..Default::default()
         },
@@ -4298,7 +4298,7 @@ pub fn component_joints(app: &mut SolveApp, rows: &mut crate::ui_kit::browser::R
     let r = node_row(
         rows,
         Spec { key: &key, ..Default::default() },
-        Row { depth, fold: Some(open), icon: "folder", label: "Joints", ..Default::default() },
+        Row { depth, fold: Some(open), icon: "folder", label: solidcraft_ui_text::tr("ui.joints"), ..Default::default() },
     );
     if r.fold || r.clicked {
         toggle(app, &key, false);

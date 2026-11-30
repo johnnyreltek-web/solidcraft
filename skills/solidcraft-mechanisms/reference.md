@@ -159,3 +159,15 @@ The same pattern moved the solar wings of the SELENE rover (`Rover-v7.solidcraft
 `motion.export_animation {"study":..., "path":"tour.gif"}` draws the whole motion as an animated GIF in one call, headless or bridged, and changes nothing: `{"joint":..., "from":0, "to":90, "path":...}` animates a drive instead, and `{"view":..., "back":true, "path":...}` an exploded view coming apart and back together (the placements stay as they are). A path that does not end in `.gif` is a folder for PNG frames (`frame-0001.png`, ...). Pass `camera` (the reply of `ui.camera`, or any of its fields), `width`/`height` (default 800 x 500), `samples` (frames; default the study's steps + 1, 100 for a joint, 41 for a view or 81 with `back`), `fps` (default 20), and `grid: false` / `axes: false` for a clean background. The reply is small: `frames`, `bytes`, and `stopped_at` with `stopped_by_loop`/`stopped_by_contact` where the motion first stopped short.
 
 Bridged to the app, `motion.play {"study":..., "step":s}` moves the user's viewport, and `screenshot` captures the window at that step.
+
+### Mate authoring (custom Mac build)
+
+The Mate command (`assembly.constraint.create`, shortcut J) is the primary assembly workflow.
+Pick a reference on each part and add geometric rules cumulatively. Coincident uses `type: "mate"`;
+`flush` is its aligned variant. A plane pair leaves two in-plane translations and one rotation.
+Concentric uses round faces, circles or axes and normally leaves axial travel and rotation.
+Use `lock_rotation: true` with concentric to retain its current rotation and leave only travel;
+`assembly.constraint.edit` can turn the lock on or off. Omission preserves an existing lock.
+The saved locked mate uses the existing slider representation. Old joint command IDs and saved
+assemblies remain compatible; UI menus prefer mates. Tangent currently covers cylinder–plane
+references. This build does not claim every SolidWorks geometry pairing or advanced mate.

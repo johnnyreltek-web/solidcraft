@@ -32,6 +32,8 @@ pub struct ConstrainForm {
     pub angle: String,
     /// Turn the moving part over.
     pub flip: bool,
+    /// A concentric mate can retain axial travel while locking its current rotation.
+    pub lock_rotation: bool,
     /// Why the last Apply, Suppress, Delete or Edit was refused.
     pub error: Option<String>,
     /// The two parts (a's occurrence, b's) the last rule was applied to: their rules stay listed
@@ -250,6 +252,7 @@ fn sync_inputs(app: &SolveApp, f: &ConstrainForm, inputs: &mut Vec<SelInput>, ac
 fn load(app: &SolveApp, f: &mut ConstrainForm, inputs: &mut Vec<SelInput>, active: &mut usize, id: u64) {
     let Some(j) = app.session.doc.assembly.joints.iter().find(|j| j.id == id) else { return };
     f.rule = j.constraint;
+    f.lock_rotation = j.constraint == Some(Constraint::Concentric) && j.kind == joints::JointKind::Slider;
     f.center = j.constraint == Some(Constraint::Center);
     f.center_pair = false;
     let sides = if f.center {
@@ -311,6 +314,10 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, f: &mut ConstrainForm, inputs
             crate::scenario::publish_handle("dialog:center_pair", r.rect.center());
         } else if !fit.is_empty() {
             crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.flip"), &mut f.flip);
+            if f.rule == Some(Constraint::Concentric) {
+                let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.lock_rotation"), &mut f.lock_rotation);
+                crate::scenario::publish_handle("dialog:lock_rotation", r.rect.center());
+            }
         }
     });
     if was != (f.center, f.center_pair) {
@@ -433,6 +440,9 @@ fn ordinary_command(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput], refs
     };
     if f.flip {
         p["flip"] = json!(true);
+    }
+    if rule == Constraint::Concentric {
+        p["lock_rotation"] = json!(f.lock_rotation);
     }
     match rule {
         Constraint::Angle => p["angle"] = json!(f.angle.trim()),
