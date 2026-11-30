@@ -66,6 +66,14 @@ fn id_lists(v: &Value) -> BTreeMap<String, Vec<String>> {
 /// Most commands the quick-access bar holds.
 pub const MAX_QUICK_ACCESS: usize = 24;
 
+fn mate_tool(id: &str) -> &str {
+    match id {
+        "joint.create" | "joint.origin" => "assembly.constraint.create",
+        "joint.as_built" => "joint.rigid_group",
+        _ => id,
+    }
+}
+
 impl ToolbarCustom {
     /// Whether a command still uses a compact gallery cell in this panel. `pinned`: constraints
     /// the user pinned join the default six (the `pinned_constraints_in_grid` preference).
@@ -121,6 +129,20 @@ impl ToolbarCustom {
         }
         let defaults = ui_kit::app_bar_items::Layout::default_for(self.quick_access.iter().map(String::as_str));
         self.app_bar = v.get("app_bar").map_or_else(|| defaults.clone(), |v| ui_kit::app_bar_items::Layout::from_value(v, &defaults));
+        // Saved pins use the same mate authoring as the default ribbon and S menu.
+        for ids in self.panels.values_mut().chain(self.menus.values_mut()).chain(std::iter::once(&mut self.quick_access)) {
+            let mut seen = std::collections::BTreeSet::new();
+            for id in ids.iter_mut() {
+                *id = mate_tool(id).to_string();
+            }
+            ids.retain(|id| seen.insert(id.clone()));
+        }
+        for item in &mut self.app_bar.items {
+            if let Some(id) = item.id.strip_prefix("quick:") {
+                item.id = format!("quick:{}", mate_tool(id));
+            }
+        }
+        self.app_bar.sanitize(&ui_kit::app_bar_items::Layout::default_for(self.quick_access.iter().map(String::as_str)));
     }
 
     /// Shared apply path for imports and the future editor. Legacy hide settings are checked
@@ -830,6 +852,23 @@ mod migration_tests {
         assert_eq!(h.app.toolbar_custom.app_bar, ui_kit::app_bar_items::Layout::default());
         run_item(&mut h.app, &empty[0], egui::Pos2::ZERO);
         assert!(h.app.toolbar_custom.app_bar_customizing);
+    }
+
+    #[test]
+    fn saved_joint_pins_become_mates_without_losing_other_customizations() {
+        let mut custom = ToolbarCustom::default();
+        custom.load(&json!({"version":4,
+            "panels":{"DESIGN/ASSEMBLE/JOINTS":["joint.create","joint.origin","joint.as_built","joint.drive"]},
+            "menus":{"DESIGN/ASSEMBLE/JOINTS":["joint.origin","joint.create","joint.limits"]},
+            "quick_access":["joint.create","solid.box"],"future_setting":{"keep":true}}));
+        assert_eq!(custom.panels["DESIGN/ASSEMBLE/JOINTS"], ["assembly.constraint.create", "joint.rigid_group", "joint.drive"]);
+        assert_eq!(custom.menus["DESIGN/ASSEMBLE/JOINTS"], ["assembly.constraint.create", "joint.limits"]);
+        assert_eq!(custom.quick_access, ["assembly.constraint.create", "solid.box"]);
+        assert!(custom.app_bar.items.iter().any(|item| item.id == "quick:assembly.constraint.create"));
+        assert_eq!(custom.prefs()["future_setting"], json!({"keep":true}));
+        let mut reloaded = ToolbarCustom::default();
+        reloaded.load(&custom.prefs());
+        assert_eq!(custom, reloaded);
     }
 
     #[test]
