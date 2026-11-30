@@ -348,6 +348,40 @@ pub fn frame_point(origin: RecordVec3, axes: [RecordVec3; 3], point: RecordVec3)
     ))
 }
 
+/// Perpendicular width between two distinct parallel planes; normals can have either sense.
+/// # Errors
+/// Returns an argument error for non-finite, nonparallel or coincident planes.
+pub fn plane_pair_width(
+    a: [f64; 3],
+    a_normal: [f64; 3],
+    b: [f64; 3],
+    b_normal: [f64; 3],
+) -> Result<f64> {
+    affine_fit::plane_pair_width(vec3(a), vec3(a_normal), vec3(b), vec3(b_normal))
+        .ok_or(Error::Argument)
+}
+
+/// Centered frame, transverse end-axis separation and common radius of a straight slot.
+/// The frame is independent of end selection order and cylinder axis sense. Cylinder origins
+/// may differ along the common axis; axial placement remains a separate mate constraint.
+/// # Errors
+/// Returns an argument error for invalid frames, nonparallel/coincident axes or unequal radii.
+pub fn straight_slot_frame(
+    a: &Matrix,
+    a_radius: f64,
+    b: &Matrix,
+    b_radius: f64,
+) -> Result<(Matrix, f64, f64)> {
+    affine_fit::straight_slot_frame(
+        &Transform { m: *a },
+        a_radius,
+        &Transform { m: *b },
+        b_radius,
+    )
+    .map(|(frame, length, radius)| (frame.m, length, radius))
+    .ok_or(Error::Argument)
+}
+
 /// Express a line's point and direction in the local coordinates of a frame that maps
 /// local coordinates to world coordinates. The kernel applies translation only to the point.
 /// # Errors

@@ -261,6 +261,7 @@ fn a_panel_full_of_parts_placed_by_relations_stays_solved() {
                 base_values: None,
                 base_exprs: Vec::new(),
                 constraint: None,
+                advanced: None,
                 dynamics: Vec::new(),
             };
             if let Some(q) = solidcraft_doc::joints::relation_values(&s.doc, &s.model.state(), &j) {
@@ -1160,4 +1161,274 @@ fn rotation_lock_is_refused_atomically_for_other_mates() {
     let before = s.doc.to_json();
     assert!(s.execute("assembly.constraint.create", &json!({"type":"mate", "a":"Top", "b":"Bottom", "lock_rotation":true})).is_err());
     assert_eq!(s.doc.to_json(), before);
+}
+
+fn advanced_pair() -> Session {
+    let mut s = Session::default();
+    for (name, corner, width) in [("Guide", [0, 0, 0], 40), ("Follower", [80, 0, 0], 10)] {
+        run(&mut s, "component.create", json!({"name":name}));
+        run(&mut s, "solid.box", json!({"length":width,"width":20,"height":10,"corner":corner}));
+        run(&mut s, "component.activate", json!({"component":"root"}));
+    }
+    run(&mut s, "occurrence.ground", json!({"occurrence":"Guide","grounded":true}));
+    s
+}
+
+#[test]
+fn advanced_width_modes_drive_bounds_edit_save_and_undo() {
+    let mut s = advanced_pair();
+    let r = constrain(
+        &mut s,
+        "width",
+        json!({"occurrence":"Guide","faces":[[0,10,5],[40,10,5]]}),
+        json!({"occurrence":"Follower","faces":[[80,10,5],[90,10,5]]}),
+        json!({"name":"Width"}),
+    );
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(3));
+    assert!((place(&s, "Follower", Vec3::new(85., 10., 5.)).x - 20.).abs() < 1e-6);
+    let r = run(&mut s, "assembly.constraint.edit", json!({"constraint":"Width","mode":"free"}));
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(4));
+    run(&mut s, "joint.drive", json!({"joint":"Width","values":[3,7,999,35]}));
+    let j = &s.doc.assembly.joints[0];
+    assert_eq!(j.limits[2], Some((-15., 15.)));
+    assert_eq!(j.values[2], 15.);
+    let r = run(&mut s, "assembly.constraint.edit", json!({"constraint":"Width","mode":"percent","percent":25}));
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(3));
+    assert_eq!(s.doc.assembly.joints[0].values[2], -7.5);
+    run(&mut s, "assembly.constraint.edit", json!({"constraint":"Width","mode":"distance","position":"12 mm"}));
+    assert_eq!(s.doc.assembly.joints[0].values[2], -3.);
+    let saved = s.doc.to_json();
+    let back = solidcraft_doc::Document::from_json(&saved).unwrap();
+    assert_eq!(back.assembly.joints[0].advanced, s.doc.assembly.joints[0].advanced);
+    assert_eq!(back.assembly.joints[0].limits, s.doc.assembly.joints[0].limits);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.assembly.joints[0].values[2], -7.5);
+    for p in [
+        json!({"constraint":"Width","percent":101}),
+        json!({"constraint":"Width","mode":"distance","position":31}),
+        json!({"constraint":"Width","min":0}),
+    ] {
+        let before = s.doc.to_json();
+        assert!(s.execute("assembly.constraint.edit", &p).is_err());
+        assert_eq!(s.doc.to_json(), before);
+    }
+    let before = s.doc.to_json();
+    assert!(s.execute("joint.edit", &json!({"joint":"Width","offset":10})).is_err());
+    assert_eq!(s.doc.to_json(), before);
+}
+
+fn advanced_slot() -> Session {
+    let mut s = Session::default();
+    for (cmd, p) in [
+        ("component.create", json!({"name":"Guide"})),
+        ("solid.box", json!({"length":70,"width":30,"height":10,"corner":[-35,-15,0]})),
+        ("sketch.create", json!({"name":"Slot","plane":"XY"})),
+        ("sketch.slot.center_to_center", json!({"p0":[-20,0],"p1":[20,0],"width":10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"distance":10,"operation":"cut"})),
+        ("component.activate", json!({"component":"root"})),
+        ("component.create", json!({"name":"Follower"})),
+        ("solid.cylinder", json!({"radius":4,"height":20,"base":[80,0,0]})),
+        ("component.activate", json!({"component":"root"})),
+        ("occurrence.ground", json!({"occurrence":"Guide","grounded":true})),
+    ] {
+        run(&mut s, cmd, p);
+    }
+    s
+}
+
+#[test]
+fn advanced_slot_retains_axial_slide_and_spin_with_finite_travel() {
+    let mut s = advanced_slot();
+    let r = constrain(
+        &mut s,
+        "slot",
+        json!({"occurrence":"Guide","slot":[[-25,0,5],[25,0,5]]}),
+        json!({"occurrence":"Follower","face":[84,0,10]}),
+        json!({"name":"Slot"}),
+    );
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(3));
+    assert_eq!(s.doc.assembly.joints[0].limits[1], Some((-20., 20.)));
+    for travel in [-50., -12., 50.] {
+        let r = run(&mut s, "joint.drive", json!({"joint":"Slot","values":[37,travel,17]}));
+        assert!(clean(&r), "{r}");
+        let j = &s.doc.assembly.joints[0];
+        assert!((j.values[0] - 37f64.to_radians()).abs() < 1e-9);
+        assert_eq!(j.values[1], travel.clamp(-20., 20.));
+        assert_eq!(j.values[2], 17.);
+    }
+    let r = run(&mut s, "assembly.constraint.edit", json!({"constraint":"Slot","mode":"centered"}));
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(2));
+    assert_eq!(s.doc.assembly.joints[0].values[1], 0.);
+    assert!((s.doc.assembly.joints[0].values[2] - 17.).abs() < 1e-6);
+    let saved = s.doc.to_json();
+    let back = solidcraft_doc::Document::from_json(&saved).unwrap();
+    assert!(matches!(back.assembly.joints[0].a.snap, solidcraft_doc::joints::Snap::Slot { .. }));
+    assert_eq!(back.assembly.joints[0].advanced, s.doc.assembly.joints[0].advanced);
+}
+
+#[test]
+fn advanced_slot_refuses_non_slot_faces_atomically() {
+    let mut s = advanced_slot();
+    let before = s.doc.to_json();
+    for ends in [json!([[-25, 0, 5], [-25, 0, 5]]), json!([[-35, 0, 5], [35, 0, 5]]), json!([[-25, 0, 5], [0, 0, 10]])] {
+        assert!(
+            s.execute(
+                "assembly.constraint.create",
+                &json!({"type":"slot","a":{"occurrence":"Guide","slot":ends},"b":{"occurrence":"Follower","face":[84,0,10]}})
+            )
+            .is_err()
+        );
+        assert_eq!(s.doc.to_json(), before);
+    }
+}
+
+#[test]
+fn advanced_limit_distance_preserves_in_range_pose_and_lateral_freedom() {
+    let mut s = advanced_pair();
+    run(&mut s, "occurrence.move", json!({"occurrence":"Follower","translate":[0,0,16]}));
+    let before = place(&s, "Follower", Vec3::ZERO);
+    let r = constrain(
+        &mut s,
+        "limit_distance",
+        json!({"occurrence":"Guide","frame":{"origin":[0,0,0],"z":[0,0,1]}}),
+        json!({"occurrence":"Follower","frame":{"origin":[0,0,16],"z":[0,0,1]}}),
+        json!({"min":5,"max":30,"name":"Travel"}),
+    );
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(4));
+    assert!(near(before, place(&s, "Follower", Vec3::ZERO), 1e-6));
+    run(&mut s, "joint.drive", json!({"joint":"Travel","values":[9,11,80,40]}));
+    let j = &s.doc.assembly.joints[0];
+    assert_eq!(j.values[2], 30.);
+    assert_eq!(j.values[0], 9.);
+    assert_eq!(j.values[1], 11.);
+    let before = s.doc.to_json();
+    assert!(s.execute("assembly.constraint.edit", &json!({"constraint":"Travel","min":40})).is_err());
+    assert_eq!(s.doc.to_json(), before);
+}
+
+#[test]
+fn advanced_limit_angle_keeps_translation_and_full_in_range_orientation() {
+    let mut s = advanced_pair();
+    run(&mut s, "occurrence.move", json!({"occurrence":"Follower","axis":[1,0,0],"angle":60,"origin":[0,0,0]}));
+    run(&mut s, "occurrence.move", json!({"occurrence":"Follower","translate":[3,7,11]}));
+    let before = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].map(|p| place(&s, "Follower", p));
+    let r = constrain(
+        &mut s,
+        "limit_angle",
+        json!({"occurrence":"Guide","axis":"Z"}),
+        json!({"occurrence":"Follower","axis":"Z"}),
+        json!({"min":45,"max":75,"name":"Swing"}),
+    );
+    assert!(clean(&r), "{r}");
+    assert_eq!(dof_of(&r, &s, "Follower"), Some(6));
+    for (p, want) in [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z].into_iter().zip(before) {
+        assert!(near(place(&s, "Follower", p), want, 1e-6));
+    }
+    let j = &s.doc.assembly.joints[0];
+    assert!((j.values[4].to_degrees() - 60.).abs() < 1e-5, "{:?}", j.values);
+    let translation = place(&s, "Follower", Vec3::ZERO);
+    run(&mut s, "assembly.constraint.edit", json!({"constraint":"Swing","min":20,"max":30}));
+    assert!((s.doc.assembly.joints[0].values[4].to_degrees() - 30.).abs() < 1e-5);
+    assert!(near(place(&s, "Follower", Vec3::ZERO), translation, 1e-6));
+    let saved = s.doc.to_json();
+    let back = solidcraft_doc::Document::from_json(&saved).unwrap();
+    assert_eq!(back.assembly.joints[0].kind, solidcraft_doc::joints::JointKind::LimitAngle);
+    for p in [json!({"constraint":"Swing","min":-1}), json!({"constraint":"Swing","max":181}), json!({"constraint":"Swing","mode":"free"})] {
+        let before = s.doc.to_json();
+        assert!(s.execute("assembly.constraint.edit", &p).is_err());
+        assert_eq!(s.doc.to_json(), before);
+    }
+}
+
+#[test]
+fn advanced_width_geometry_refreshes_clearance_after_parameter_changes() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name":"W","expression":"40 mm"}));
+    run(&mut s, "component.create", json!({"name":"Guide"}));
+    run(&mut s, "solid.box", json!({"length":"W","width":20,"height":10}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "component.create", json!({"name":"Follower"}));
+    run(&mut s, "solid.box", json!({"length":10,"width":20,"height":10,"corner":[80,0,0]}));
+    run(&mut s, "component.activate", json!({"component":"root"}));
+    run(&mut s, "occurrence.ground", json!({"occurrence":"Guide","grounded":true}));
+    constrain(
+        &mut s,
+        "width",
+        json!({"occurrence":"Guide","faces":[[0,10,5],[40,10,5]]}),
+        json!({"occurrence":"Follower","faces":[[80,10,5],[90,10,5]]}),
+        json!({"mode":"free","name":"Width"}),
+    );
+    run(&mut s, "joint.drive", json!({"joint":"Width","values":[0,0,15,0]}));
+    run(&mut s, "parameters.change", json!({"name":"W","expression":"30 mm"}));
+    assert_eq!(s.doc.assembly.joints[0].limits[2], Some((-10., 10.)));
+    assert_eq!(s.doc.assembly.joints[0].values[2], 10.);
+    let mut back = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    back.refresh();
+    assert_eq!(back.doc.assembly.joints[0].limits[2], Some((-10., 10.)));
+    let r = run(&mut back, "joint.solve", json!({}));
+    assert!(clean(&r), "{r}");
+}
+
+#[test]
+fn advanced_limit_angle_closes_loop_from_parallel_pole_and_respects_bounds() {
+    let mut s = advanced_pair();
+    constrain(
+        &mut s,
+        "limit_angle",
+        json!({"occurrence":"Guide","axis":"Z"}),
+        json!({"occurrence":"Follower","axis":"Z"}),
+        json!({"min":0,"max":60,"name":"Swing"}),
+    );
+    // An opposite-facing duplicate starts at the other canonical pole. Both charts
+    // must reseed together while preserving their physical poses and their bounds.
+    constrain(
+        &mut s,
+        "limit_angle",
+        json!({"occurrence":"Guide","axis":"Z"}),
+        json!({"occurrence":"Follower","axis":"Z"}),
+        json!({"min":120,"max":180,"flip":true,"name":"Opposite swing"}),
+    );
+    let frame = |name| json!({"occurrence":name,"frame":{"origin":[0,0,0],"z":[0,1,0],"x":[1,0,0]}});
+    let r = run(&mut s, "joint.create", json!({"type":"revolute","a":frame("Guide"),"b":frame("Follower"),"flip":true,"name":"Hinge"}));
+    assert!(clean(&r), "{r}");
+    for angle in [15, 30, 45, 0, 20] {
+        let r = run(&mut s, "joint.drive", json!({"joint":"Hinge","value":angle}));
+        assert!(clean(&r), "angle {angle}: {r}");
+        let limit = &s.doc.assembly.joints[0];
+        assert!((limit.values[4].to_degrees() - f64::from(angle)).abs() < 1e-4, "{:?}", limit.values);
+        assert!((s.doc.assembly.joints[1].values[4].to_degrees() - (180.0 - f64::from(angle))).abs() < 1e-4);
+    }
+    let before = s.doc.assembly.joints[0].values[4];
+    let r = run(&mut s, "joint.drive", json!({"joint":"Hinge","value":80}));
+    assert!(!clean(&r) || (s.doc.assembly.joints[0].values[4] - before).abs() < 1e-6, "{r}");
+    assert!(s.doc.assembly.joints[0].values[4] <= 60f64.to_radians() + 1e-9);
+}
+
+#[test]
+fn advanced_limit_expressions_survive_cold_open_and_refuse_invalid_angle_domain() {
+    let mut s = advanced_pair();
+    run(&mut s, "parameters.add", json!({"name":"Lo","expression":"20 deg"}));
+    run(&mut s, "parameters.add", json!({"name":"Hi","expression":"70 deg"}));
+    constrain(
+        &mut s,
+        "limit_angle",
+        json!({"occurrence":"Guide","axis":"Z"}),
+        json!({"occurrence":"Follower","axis":"Z"}),
+        json!({"min":"Lo","max":"Hi","name":"Swing"}),
+    );
+    let mut back = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    back.refresh();
+    assert_eq!(back.doc.assembly.joints[0].exprs.limit(4), [Some("Lo"), Some("Hi")]);
+    run(&mut back, "parameters.change", json!({"name":"Hi","expression":"90 deg"}));
+    assert_eq!(back.doc.assembly.joints[0].limits[4], Some((20f64.to_radians(), 90f64.to_radians())));
+    run(&mut back, "parameters.change", json!({"name":"Hi","expression":"190 deg"}));
+    let r = run(&mut back, "joint.solve", json!({}));
+    assert!(r["errors"].as_array().is_some_and(|a| !a.is_empty()), "{r}");
+    // A damaged mate can always be suppressed or renamed to recover the design.
+    run(&mut back, "assembly.constraint.edit", json!({"constraint":"Swing","suppressed":true}));
+    assert!(back.doc.assembly.joints[0].suppressed);
 }

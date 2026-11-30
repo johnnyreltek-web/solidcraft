@@ -13,12 +13,20 @@ use solidcraft_engine::doc::joints::{self, Constraint, RefShape};
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::dialogs_assembly::{Asm, Hover, SNAPS, SnapKind, SnapPt, between_face_picks, picked_snap, side_pick, snap_in};
-use crate::selection::{PLANAR_FACES, SelInput, same_item};
+use crate::dialogs_assembly::{Asm, Hover, SNAPS, SnapKind, SnapPt, between_face_picks, picked_snap, side_pick, slot_face_picks, snap_in};
+use crate::selection::{FACES, PLANAR_FACES, SelInput, same_item};
 use crate::ui_kit::{StatusTone, choice_row, expr_row, status_line};
 
 #[derive(Clone, Debug, Default)]
 pub struct ConstrainForm {
+    /// Selection family: ordinary references, four-face Width, or a straight Slot and pin.
+    pub family: usize,
+    /// Placement for Width/Slot: centered, free, distance, percent.
+    pub placement: usize,
+    pub position: String,
+    pub percent: String,
+    pub minimum: String,
+    pub maximum: String,
     /// The rule chosen, among those that fit the picks.
     pub rule: Option<Constraint>,
     /// The Center mode: the first two references are the walls of one part, the third the
@@ -50,7 +58,15 @@ pub struct ConstrainForm {
 }
 
 fn start_form() -> ConstrainForm {
-    ConstrainForm { offset: "0 mm".into(), angle: "90 deg".into(), ..Default::default() }
+    ConstrainForm {
+        offset: "0 mm".into(),
+        angle: "90 deg".into(),
+        position: "0 mm".into(),
+        percent: "50".into(),
+        minimum: "0".into(),
+        maximum: "90".into(),
+        ..Default::default()
+    }
 }
 
 pub fn start(_app: &SolveApp) -> Option<(Asm, Vec<SelInput>)> {
@@ -85,6 +101,10 @@ pub(crate) fn label(c: Constraint) -> &'static str {
         Constraint::Tangent => "constrain.rule_tangent",
         Constraint::PointOnAxis => "constrain.rule_point_on_axis",
         Constraint::Center => "constrain.rule_center",
+        Constraint::Width => "constrain.rule_width",
+        Constraint::Slot => "constrain.rule_slot",
+        Constraint::LimitDistance => "constrain.rule_limit_distance",
+        Constraint::LimitAngle => "constrain.rule_limit_angle",
     })
 }
 
@@ -101,7 +121,10 @@ pub(crate) fn rule_icon(c: Constraint) -> &'static str {
         Constraint::Angle => "constraint_angle",
         Constraint::Tangent => "constraint_tangent",
         Constraint::PointOnAxis => "constraint_point_on_axis",
-        Constraint::Center => "plane_midplane",
+        Constraint::Center | Constraint::Width => "plane_midplane",
+        Constraint::Slot => "constrain",
+        Constraint::LimitDistance => "constraint_distance",
+        Constraint::LimitAngle => "constraint_angle",
     }
 }
 
@@ -215,6 +238,26 @@ const PART: &str = "constrain.center_part";
 
 /// Center uses two planar wall inputs and either one joint snap or two planar part inputs.
 fn sync_inputs(app: &SolveApp, f: &ConstrainForm, inputs: &mut Vec<SelInput>, active: &mut usize) {
+    if f.family != 0 {
+        let labels: &[&'static str] = if f.family == 1 {
+            &["constrain.width_wall_1", "constrain.width_wall_2", "constrain.width_tab_1", "constrain.width_tab_2"]
+        } else {
+            &["constrain.slot_end_1", "constrain.slot_end_2", "constrain.slot_pin"]
+        };
+        inputs.resize_with(labels.len(), || SelInput::new("", SNAPS, false));
+        for (index, (input, label)) in inputs.iter_mut().zip(labels).enumerate() {
+            input.label = label;
+            input.accept = if f.family == 1 {
+                PLANAR_FACES
+            } else if index < 2 {
+                FACES
+            } else {
+                SNAPS
+            };
+        }
+        *active = inputs.iter().position(|i| i.items.is_empty()).unwrap_or(*active).min(inputs.len().saturating_sub(1));
+        return;
+    }
     let planar = |sel: &Sel| match sel {
         Sel::Face { body, index, .. } => crate::dialogs::planar_face(&app.session, body, *index).is_some(),
         _ => false,
@@ -252,10 +295,49 @@ fn sync_inputs(app: &SolveApp, f: &ConstrainForm, inputs: &mut Vec<SelInput>, ac
 fn load(app: &SolveApp, f: &mut ConstrainForm, inputs: &mut Vec<SelInput>, active: &mut usize, id: u64) {
     let Some(j) = app.session.doc.assembly.joints.iter().find(|j| j.id == id) else { return };
     f.rule = j.constraint;
+    f.family = match j.constraint {
+        Some(Constraint::Width) => 1,
+        Some(Constraint::Slot) => 2,
+        _ => 0,
+    };
+    if let Some(options) = &j.advanced {
+        f.placement = match options.mode {
+            joints::MateMode::Centered => 0,
+            joints::MateMode::Free => 1,
+            joints::MateMode::Distance => 2,
+            joints::MateMode::Percent => 3,
+        };
+        f.position = options.position.clone();
+        f.percent = options.percent.to_string();
+    }
+    if let Some(index) = match j.constraint {
+        Some(Constraint::LimitDistance) => Some(2),
+        Some(Constraint::LimitAngle) => Some(4),
+        _ => None,
+    } {
+        if let Some(Some((lo, hi))) = j.limits.get(index) {
+            let angle = j.constraint == Some(Constraint::LimitAngle);
+            let show = |n: f64| {
+                if angle {
+                    format!("{} deg", crate::dialogs_coupling::trim(n.to_degrees()))
+                } else {
+                    format!("{} mm", crate::dialogs_coupling::trim(n))
+                }
+            };
+            f.minimum = j.exprs.limits.get(index).and_then(|v| v[0].clone()).unwrap_or_else(|| show(*lo));
+            f.maximum = j.exprs.limits.get(index).and_then(|v| v[1].clone()).unwrap_or_else(|| show(*hi));
+        }
+    }
     f.lock_rotation = j.constraint == Some(Constraint::Concentric) && j.kind == joints::JointKind::Slider;
     f.center = j.constraint == Some(Constraint::Center);
     f.center_pair = false;
-    let sides = if f.center {
+    let sides = if f.family == 1 {
+        between_face_picks(app, &j.a).into_iter().flatten().chain(between_face_picks(app, &j.b).into_iter().flatten()).collect()
+    } else if f.family == 2 {
+        let mut sides = slot_face_picks(app, &j.a).into_iter().flatten().collect::<Vec<_>>();
+        sides.push(side_pick(app, &j.b));
+        sides
+    } else if f.center {
         let (first, second) = if matches!(j.a.snap, joints::Snap::BetweenFaces { .. }) { (&j.a, &j.b) } else { (&j.b, &j.a) };
         let mut sides = between_face_picks(app, first).into_iter().flatten().collect::<Vec<_>>();
         if let Some(pair) = between_face_picks(app, second) {
@@ -268,6 +350,7 @@ fn load(app: &SolveApp, f: &mut ConstrainForm, inputs: &mut Vec<SelInput>, activ
     } else {
         vec![side_pick(app, &j.a), side_pick(app, &j.b)]
     };
+    *inputs = vec![SelInput::new("Reference 1", SNAPS, false), SelInput::new("Reference 2", SNAPS, false)];
     sync_inputs(app, f, inputs, active);
     for (input, side) in inputs.iter_mut().zip(&sides) {
         input.items = side.iter().cloned().collect();
@@ -287,18 +370,67 @@ fn editing(f: &ConstrainForm, inputs: &[SelInput]) -> Option<u64> {
     inputs.iter().map(|i| i.items.first()).eq(sides.iter().map(Option::as_ref)).then_some(*id)
 }
 
+/// Advanced mates carry bounds and positioning metadata that ordinary type conversions cannot
+/// preserve. Existing advanced rules edit their own options; new references offer every fitting rule.
+fn fitting_rules(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput], shapes: [RefShape; 2]) -> Vec<Constraint> {
+    let mut rules = Constraint::fitting(shapes[0], shapes[1]);
+    if let Some(id) = editing(f, inputs)
+        && let Some(was) = app.session.doc.assembly.joints.iter().find(|j| j.id == id).and_then(|j| j.constraint)
+    {
+        let advanced = |rule| matches!(rule, Constraint::Width | Constraint::Slot | Constraint::LimitDistance | Constraint::LimitAngle);
+        rules.retain(|rule| if advanced(was) { *rule == was } else { !advanced(*rule) });
+    }
+    rules
+}
+
 /// The dialog's rows; true when Enter was pressed in a value.
 pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, f: &mut ConstrainForm, inputs: &mut Vec<SelInput>, active: &mut usize) -> bool {
     let mut enter = false;
-    let was = (f.center, f.center_pair);
-    let now = (!f.center).then(|| refs(app, f, inputs)).flatten();
-    let fit = now.as_ref().map(|r| Constraint::fitting(r.shapes[0], r.shapes[1])).unwrap_or_default();
+    let was = (f.center, f.center_pair, f.family);
+    let families = [solidcraft_ui_text::tr("constrain.standard_family"), label(Constraint::Width), label(Constraint::Slot)];
+    choice_row(ui, solidcraft_ui_text::tr("constrain.family"), "mate_family", &mut f.family, &families);
+    if was.2 != f.family {
+        f.center = false;
+        f.center_pair = false;
+        f.rule = None;
+        f.placement = usize::from(f.family == 2);
+        inputs.clear();
+        inputs.extend([SelInput::new("Reference 1", SNAPS, false), SelInput::new("Reference 2", SNAPS, false)]);
+        f.editing = None;
+        sync_inputs(app, f, inputs, active);
+    }
+    if f.family != 0 {
+        let modes = ["constrain.placement_centered", "constrain.placement_free", "constrain.placement_distance", "constrain.placement_percent"]
+            .map(solidcraft_ui_text::tr);
+        choice_row(ui, solidcraft_ui_text::tr("constrain.placement"), "mate_placement", &mut f.placement, &modes);
+        match f.placement {
+            2 => enter |= expr_row(ui, solidcraft_ui_text::tr("constrain.position"), &mut f.position),
+            3 => enter |= expr_row(ui, solidcraft_ui_text::tr("constrain.percent"), &mut f.percent),
+            _ => {}
+        }
+        status_line(ui, solidcraft_ui_text::tr(if f.family == 1 { "constrain.width_hint" } else { "constrain.slot_hint" }), StatusTone::Dim);
+    }
+    let now = (!f.center && f.family == 0).then(|| refs(app, f, inputs)).flatten();
+    let fit = now.as_ref().map(|r| fitting_rules(app, f, inputs, r.shapes)).unwrap_or_default();
     if !fit.is_empty() {
         let mut pos = f.rule.and_then(|r| fit.iter().position(|c| *c == r)).unwrap_or(0);
         let labels: Vec<&str> = fit.iter().map(|c| label(*c)).collect();
         choice_row(ui, solidcraft_ui_text::tr("constrain.type"), "constrain_type", &mut pos, &labels);
         f.rule = fit.get(pos).copied();
         match f.rule {
+            Some(Constraint::LimitDistance | Constraint::LimitAngle) => {
+                let angle = f.rule == Some(Constraint::LimitAngle);
+                enter |= expr_row(
+                    ui,
+                    solidcraft_ui_text::tr(if angle { "constrain.minimum_angle" } else { "constrain.minimum_distance" }),
+                    &mut f.minimum,
+                );
+                enter |= expr_row(
+                    ui,
+                    solidcraft_ui_text::tr(if angle { "constrain.maximum_angle" } else { "constrain.maximum_distance" }),
+                    &mut f.maximum,
+                );
+            }
             Some(Constraint::Angle) => enter |= expr_row(ui, solidcraft_ui_text::tr("constrain.angle"), &mut f.angle),
             Some(Constraint::Mate | Constraint::Flush | Constraint::Distance | Constraint::Tangent) => {
                 enter |= expr_row(ui, solidcraft_ui_text::tr("constrain.offset"), &mut f.offset)
@@ -306,21 +438,23 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, f: &mut ConstrainForm, inputs
             _ => {}
         }
     }
-    crate::ui_kit::section(ui, "constrain_options", "Options", true, |ui| {
-        let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.center"), &mut f.center);
-        crate::scenario::publish_handle("dialog:center_mode", r.rect.center());
-        if f.center {
-            let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.center_pair"), &mut f.center_pair);
-            crate::scenario::publish_handle("dialog:center_pair", r.rect.center());
-        } else if !fit.is_empty() {
-            crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.flip"), &mut f.flip);
-            if f.rule == Some(Constraint::Concentric) {
-                let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.lock_rotation"), &mut f.lock_rotation);
-                crate::scenario::publish_handle("dialog:lock_rotation", r.rect.center());
+    if f.family == 0 {
+        crate::ui_kit::section(ui, "constrain_options", "Options", true, |ui| {
+            let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.center"), &mut f.center);
+            crate::scenario::publish_handle("dialog:center_mode", r.rect.center());
+            if f.center {
+                let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.center_pair"), &mut f.center_pair);
+                crate::scenario::publish_handle("dialog:center_pair", r.rect.center());
+            } else if !fit.is_empty() {
+                crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.flip"), &mut f.flip);
+                if f.rule == Some(Constraint::Concentric) {
+                    let r = crate::ui_kit::checkbox(ui, solidcraft_ui_text::tr("constrain.lock_rotation"), &mut f.lock_rotation);
+                    crate::scenario::publish_handle("dialog:lock_rotation", r.rect.center());
+                }
             }
-        }
-    });
-    if was != (f.center, f.center_pair) {
+        });
+    }
+    if was != (f.center, f.center_pair, f.family) {
         sync_inputs(app, f, inputs, active);
         f.editing = None;
         f.error = None;
@@ -340,15 +474,23 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, f: &mut ConstrainForm, inputs
                         input.from_face.clear();
                     }
                     *active = 0;
-                    *f = ConstrainForm { pair: parts.or(f.pair), center: f.center, center_pair: f.center_pair, ..start_form() };
+                    *f = ConstrainForm {
+                        pair: parts.or(f.pair),
+                        center: f.center,
+                        center_pair: f.center_pair,
+                        family: f.family,
+                        placement: f.placement,
+                        ..start_form()
+                    };
                     sync_inputs(app, f, inputs, active);
                 }
             }
         }
         Err(message) => {
-            let waiting = ["constrain.pick_hint", "constrain.center_hint", "constrain.center_part_hint"]
-                .into_iter()
-                .any(|id| message == solidcraft_ui_text::tr(id));
+            let waiting =
+                ["constrain.pick_hint", "constrain.center_hint", "constrain.center_part_hint", "constrain.width_hint", "constrain.slot_hint"]
+                    .into_iter()
+                    .any(|id| message == solidcraft_ui_text::tr(id));
             status_line(ui, &message, if waiting { StatusTone::Dim } else { StatusTone::Error });
         }
     }
@@ -411,6 +553,12 @@ pub fn commands(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput]) -> Resul
 type RuleCommand = (String, Value);
 
 fn command_and_parts(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput]) -> (Result<RuleCommand, String>, Option<(u64, u64)>) {
+    if f.family != 0 {
+        return match advanced_command(app, f, inputs) {
+            Ok((cmd, parts)) => (Ok(cmd), Some(parts)),
+            Err(e) => (Err(e), None),
+        };
+    }
     if f.center {
         return match center_command(app, f, inputs) {
             Ok((cmd, parts)) => (Ok(cmd), Some(parts)),
@@ -425,7 +573,7 @@ fn command_and_parts(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput]) -> 
 fn ordinary_command(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput], refs: Option<Refs>) -> Result<RuleCommand, String> {
     let r = refs.ok_or_else(|| solidcraft_ui_text::tr("constrain.pick_hint").to_string())?;
     // The rule chosen, or the likeliest the picks fit (as the Type row shows before it is drawn).
-    let fit = Constraint::fitting(r.shapes[0], r.shapes[1]);
+    let fit = fitting_rules(app, f, inputs, r.shapes);
     let rule = f.rule.filter(|c| fit.contains(c)).or(fit.first().copied());
     let rule = rule.ok_or_else(|| solidcraft_ui_text::tr("constrain.none_fit").to_string())?;
     let mut p = match (editing(f, inputs), r.params) {
@@ -445,12 +593,89 @@ fn ordinary_command(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput], refs
         p["lock_rotation"] = json!(f.lock_rotation);
     }
     match rule {
+        Constraint::LimitDistance | Constraint::LimitAngle => {
+            p["min"] = json!(f.minimum.trim());
+            p["max"] = json!(f.maximum.trim());
+        }
         Constraint::Angle => p["angle"] = json!(f.angle.trim()),
         Constraint::Mate | Constraint::Flush | Constraint::Distance | Constraint::Tangent => p["offset"] = json!(f.offset.trim()),
         _ => {}
     }
     let id = if editing(f, inputs).is_some() { "assembly.constraint.edit" } else { "assembly.constraint.create" };
     Ok((id.into(), p))
+}
+
+/// Width uses two planar pairs; Slot uses two cylindrical ends and the pin's axis.
+fn advanced_command(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput]) -> Result<(RuleCommand, (u64, u64)), String> {
+    let rule = if f.family == 1 { Constraint::Width } else { Constraint::Slot };
+    let mut params = if let Some(id) = editing(f, inputs) {
+        json!({"constraint": id})
+    } else {
+        let pair = |start: usize, slot: bool| -> Result<Value, String> {
+            let hint = solidcraft_ui_text::tr(if slot { "constrain.slot_hint" } else { "constrain.width_hint" }).to_string();
+            let first = inputs.get(start).and_then(|i| i.items.first()).ok_or_else(|| hint.clone())?;
+            let second = inputs.get(start + 1).and_then(|i| i.items.first()).ok_or_else(|| hint.clone())?;
+            if same_item(first, second) {
+                return Err(solidcraft_ui_text::tr("constrain.center_distinct").into());
+            }
+            let a = picked_snap(app, first).ok_or_else(|| hint.clone())?;
+            let b = picked_snap(app, second).ok_or_else(|| hint.clone())?;
+            let required = if slot { RefShape::Round } else { RefShape::Plane };
+            if shape(&a) != required || shape(&b) != required {
+                return Err(hint);
+            }
+            if a.param.get("path") != b.param.get("path") || a.param.get("occurrence") != b.param.get("occurrence") {
+                return Err(solidcraft_ui_text::tr("constrain.center_two_walls").into());
+            }
+            // A circle snap carries the original face pick under `circle`.
+            let point = |p: &Value| p.get("face").or_else(|| p.get("circle")).cloned();
+            let mut side = json!({});
+            side[if slot { "slot" } else { "faces" }] =
+                json!([point(&a.param).ok_or_else(|| hint.clone())?, point(&b.param).ok_or_else(|| hint.clone())?]);
+            for key in ["occurrence", "path"] {
+                if let Some(value) = a.param.get(key) {
+                    side[key] = value.clone();
+                }
+            }
+            Ok(side)
+        };
+        let a = pair(0, f.family == 2)?;
+        let b = if f.family == 1 {
+            pair(2, false)?
+        } else {
+            let input = inputs.get(2).ok_or_else(|| solidcraft_ui_text::tr("constrain.slot_hint").to_string())?;
+            let sel = input.items.first().ok_or_else(|| solidcraft_ui_text::tr("constrain.slot_hint").to_string())?;
+            let snap = snap_in(app, input, sel).ok_or_else(|| solidcraft_ui_text::tr("constrain.slot_pin_hint").to_string())?;
+            if !matches!(shape(&snap), RefShape::Round | RefShape::Axis) {
+                return Err(solidcraft_ui_text::tr("constrain.slot_pin_hint").into());
+            }
+            snap.param
+        };
+        json!({"type": rule.name(), "a": a, "b": b})
+    };
+    params["mode"] = json!(["centered", "free", "distance", "percent"].get(f.placement).copied().unwrap_or("centered"));
+    if f.placement == 2 {
+        params["position"] = json!(f.position.trim());
+    }
+    if f.placement == 3 {
+        let percent = f
+            .percent
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+            .ok_or_else(|| solidcraft_ui_text::tr("constrain.percent_invalid").to_string())?;
+        params["percent"] = json!(percent);
+    }
+    let (command, parts) = if let Some(id) = editing(f, inputs) {
+        let j =
+            app.session.doc.assembly.joints.iter().find(|j| j.id == id).ok_or_else(|| solidcraft_ui_text::tr("constrain.pick_hint").to_string())?;
+        ("assembly.constraint.edit", (j.a.part(), j.b.part()))
+    } else {
+        let occurrence = |p: &Value| p.get("occurrence").and_then(Value::as_u64).unwrap_or(0);
+        ("assembly.constraint.create", (occurrence(&params["a"]), occurrence(&params["b"])))
+    };
+    Ok(((command.into(), params), parts))
 }
 
 /// The Center mode builds two joint origins. The wall pair and optional part pair share
@@ -494,7 +719,7 @@ fn center_command(app: &SolveApp, f: &ConstrainForm, inputs: &[SelInput]) -> Res
         match shape(&part) {
             RefShape::Plane => ("assembly.constraint.create", "center", part.param),
             RefShape::Round | RefShape::Axis => ("joint.create", "line_on_plane", part.param),
-            RefShape::Point | RefShape::Edge => return Err(text("constrain.center_reference")),
+            RefShape::Point | RefShape::Edge | RefShape::Slot => return Err(text("constrain.center_reference")),
         }
     };
     let occurrence = |p: &Value| p.get("occurrence").and_then(Value::as_u64).unwrap_or(0);

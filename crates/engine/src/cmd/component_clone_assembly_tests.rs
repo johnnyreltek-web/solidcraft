@@ -45,6 +45,7 @@ fn joint(id: u64, a: u64, b: u64) -> Joint {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
         dynamics: Vec::new(),
     }
 }

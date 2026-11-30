@@ -4230,10 +4230,11 @@ pub fn save_as_question(name: &str, extension: &str) -> String {
 }
 
 /// Does starting `what` (a command id or [`SAVE`]) need the Capture Position question first?
-/// Yes while components were moved without capturing their positions, except for the commands
-/// that capture, revert or keep moving.
+/// Recover explicit pending component moves, or joint drives whose old CapturePosition
+/// history would otherwise restore the earlier pose on reopen. Normal direct placement
+/// and joint driving without capture history need no confirmation.
 pub fn needs_capture(app: &SolveApp, what: &str) -> bool {
-    app.session.has_uncaptured_positions()
+    (app.session.moved_uncaptured() || (app.session.doc.has_capture_position_timeline() && app.session.uncaptured_joint_count() > 0))
         && !matches!(
             what,
             "component.capture_position"

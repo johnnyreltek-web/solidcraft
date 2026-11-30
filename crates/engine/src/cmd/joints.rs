@@ -277,14 +277,18 @@ fn reexpressed(doc: &Document, st: &ModelState) -> Reexpressed {
         .joints
         .iter()
         .enumerate()
-        .filter(|(_, j)| !j.exprs.is_empty())
+        .filter(|(_, j)| !j.exprs.is_empty() || j.advanced.is_some())
         .filter_map(|(i, j)| {
             let (xy, mut o, a, mut q) = joints::expressed(&params, j).ok()?;
             if j.constraint == Some(joints::Constraint::Tangent) {
                 o += doc.origin_radius(st, &j.b).ok()?;
             }
             // The limits first, so the values are held to the limits as they are now (#20242).
-            let limits = joints::expressed_limits(&params, j).ok()?;
+            let mut limits = joints::expressed_limits(&params, j).ok()?;
+            if let Some((index, range)) = joints::advanced_range(doc, st, j).ok()? {
+                limits.resize(j.kind.dofs().len(), None);
+                *limits.get_mut(index)? = Some(range);
+            }
             for (v, l) in q.iter_mut().zip(&limits) {
                 if let Some((lo, hi)) = l {
                     *v = v.clamp(lo.min(*hi), hi.max(*lo));
@@ -674,8 +678,10 @@ pub(crate) fn in_first_placement(s: &Session, v: &Value, path: &[u64], cmd: &str
     for key in ["face", "circle", "edge", "point", "corner", "on"] {
         out.get_mut(key).map(point);
     }
-    if let Some(faces) = out.get_mut("faces").and_then(Value::as_array_mut) {
-        faces.iter_mut().take(2).for_each(point);
+    for key in ["faces", "slot"] {
+        if let Some(faces) = out.get_mut(key).and_then(Value::as_array_mut) {
+            faces.iter_mut().take(2).for_each(point);
+        }
     }
     if let Some(snap) = out.get("snap").filter(|v| v.is_object() && v.get("snap").is_none()).cloned() {
         out["snap"] = in_first_placement(s, &snap, path, cmd)?;
@@ -994,6 +1000,7 @@ fn read_origin_param(s: &Session, v: Option<&Value>, cmd: &str) -> Result<JointO
         }
         return Err(bad(cmd, format!("no joint origin `{name}`")));
     }
+    let slot = crate::schema::joints::slot_param(v).map_err(|e| bad(cmd, e))?;
     let faces = crate::schema::joints::faces_param(v).map_err(|e| bad(cmd, e))?;
     // A sketch point origin given in object form.
     if v.get("sketch").is_some() {
@@ -1009,7 +1016,7 @@ fn read_origin_param(s: &Session, v: Option<&Value>, cmd: &str) -> Result<JointO
     let world = ["face", "circle", "edge", "point"].iter().find_map(|k| v.get(*k).and_then(vec3));
     let world = world.or_else(|| v.get("frame").and_then(|f| f.get("origin")).and_then(vec3));
     // A between-faces origin is placed by its first face's point.
-    let world = world.or_else(|| faces.map(|[at, _]| at));
+    let world = world.or_else(|| faces.or(slot).map(|[at, _]| at));
     let Some(path) = picked_placement(s, v, world, cmd)? else { return origin_on_part(s, v, cmd) };
     let (occurrence, inside) = joints::origin_anchor(&s.doc, &path);
     // Validate and resolve any `snap` on a between-faces origin whose placement is a repeated
@@ -1127,11 +1134,12 @@ fn origin_on_part(s: &Session, v: &Value, cmd: &str) -> Result<JointOrigin> {
     if let Some((what, name)) = ["face", "circle"].iter().find_map(|k| v.get(*k).and_then(Value::as_str).map(|n| (*k, n))) {
         return origin_by_name(s, v, what, name, cmd);
     }
+    let slot = crate::schema::joints::slot_param(v).map_err(|e| bad(cmd, e))?;
     let faces = crate::schema::joints::faces_param(v).map_err(|e| bad(cmd, e))?;
     let pick = ["face", "circle", "edge", "point"].iter().find_map(|k| v.get(*k).and_then(vec3).map(|p| (*k, p)));
-    let (what, world) = match (pick, faces, v.get("frame")) {
+    let (what, world) = match (pick, faces.or(slot), v.get("frame")) {
         (Some(x), _, _) => x,
-        (None, Some([at, _]), _) => ("faces", at),
+        (None, Some([at, _]), _) => (if slot.is_some() { "slot" } else { "faces" }, at),
         (None, None, Some(f)) => ("frame", f.get("origin").and_then(vec3).ok_or_else(|| bad(cmd, "`frame` needs origin and z"))?),
         (None, None, None) => {
             return Err(bad(cmd, "a joint origin needs face, circle, edge, point, plane, axis or frame [x, y, z], or a face's name"));
@@ -1161,6 +1169,11 @@ fn origin_on_part(s: &Session, v: &Value, cmd: &str) -> Result<JointOrigin> {
             let x = x_param(s, v, component, &inv, cmd)?;
             let round = what == "circle" || face.as_deref().is_some_and(|n| joints::face_is_round(&s.doc, &st, component, pick, n));
             if round { Snap::CircleCenter { pick, face, end: None, x } } else { Snap::FaceCenter { pick, face, x } }
+        }
+        "slot" => {
+            let [a, b] = slot.ok_or_else(|| bad(cmd, "slot needs two end-face points"))?;
+            let picked = |at| joints::between_face_pick(&s.doc, &st, component, local(at)).map_err(|e| bad(cmd, e.to_string()));
+            Snap::Slot { a: picked(a)?, b: picked(b)? }
         }
         "faces" => {
             let [wa, wb] = faces.ok_or_else(|| bad(cmd, "`faces` must be two points, one on each face: [[x, y, z], [x, y, z]]"))?;
@@ -1793,6 +1806,8 @@ fn new_joint_name(s: &Session, p: &Value, kind: JointKind) -> String {
             JointKind::Slider => "Slider",
             JointKind::Cylindrical => "Cylindrical",
             JointKind::PinSlot => "Pin_slot",
+            JointKind::Slot => "Slot",
+            JointKind::LimitAngle => "Limit_angle",
             JointKind::Planar => "Planar",
             JointKind::Ball => "Ball",
             JointKind::Parallel => "Parallel",
@@ -1966,6 +1981,7 @@ fn new_joint(s: &mut Session, p: &Value, kind: JointKind, a: JointOrigin, b: Joi
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
         dynamics: Vec::new(),
     };
     // No angle given: B keeps its turn about the joint's axis where a half turn would otherwise
@@ -2018,6 +2034,7 @@ fn as_built(s: &mut Session, p: &Value) -> Result<Value> {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
         dynamics: Vec::new(),
     };
     add_joint(s, j, p)
@@ -3081,6 +3098,14 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
         }
     }
     let saved = s.doc.assembly.joints.iter().find(|j| j.id == id).ok_or_else(|| bad(cmd, "joint"))?;
+    if plain
+        && saved.constraint.is_some_and(|c| {
+            matches!(c, joints::Constraint::Width | joints::Constraint::Slot | joints::Constraint::LimitDistance | joints::Constraint::LimitAngle)
+        })
+        && p.as_object().is_some_and(|m| m.keys().any(|k| !matches!(k.as_str(), "joint" | "name" | "suppressed" | "quiet")))
+    {
+        return Err(bad(cmd, "change an advanced mate with assembly.constraint.edit; drive its free coordinates with joint.drive"));
+    }
     let a = if p.get("a_alignment").is_some() {
         Some(alignment_param(s, a.clone().unwrap_or_else(|| saved.a.clone()), p.get("a_alignment"), cmd)?)
     } else {
@@ -3127,6 +3152,7 @@ pub(super) fn edit_joint(s: &mut Session, p: &Value, plain: bool) -> Result<Valu
                 j.exprs.offset = None;
             }
             j.constraint = None;
+            j.advanced = None;
         }
         j.values.resize(k.dofs().len(), 0.0);
         j.limits.resize(k.dofs().len(), None);
@@ -3357,6 +3383,7 @@ fn list(s: &mut Session, p: &Value) -> Result<Value> {
                 frame_b: world(&j.b, false),
                 expressions: (!j.exprs.is_empty()).then(|| j.exprs.clone()),
                 constraint: j.constraint,
+                advanced: j.advanced.clone(),
             }
         })
         .collect();

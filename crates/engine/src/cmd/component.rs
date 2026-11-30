@@ -319,13 +319,11 @@ pub static COMMANDS: &[CommandSpec] = &[
          keeps its world position; a move that would break a feature is refused",
     ),
     CommandSpec::new("component.capture_position", "Capture Position", crate::checked!("component.capture_position", capture))
-        .at("SOLID", "POSITION")
         .icon("capture")
         .contract(&CAPTURE_POSITION_CONTRACT)
         .output(output_schema_for::<CapturePositionResult>)
         .params("keeps pending occurrence moves and saves every moving joint's values → captured, joints"),
     CommandSpec::new("component.revert_position", "Revert Position", crate::checked!("component.revert_position", revert))
-        .at("SOLID", "POSITION")
         .icon("revert")
         .contract(&REVERT_POSITION_CONTRACT)
         .output(output_schema_for::<RevertPositionResult>)

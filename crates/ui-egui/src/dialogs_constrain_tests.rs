@@ -94,7 +94,7 @@ fn occ(app: &SolveApp, name: &str) -> u64 {
 fn the_type_row_offers_the_rules_the_references_fit() {
     use Constraint::*;
     use RefShape::*;
-    assert_eq!(Constraint::fitting(Plane, Plane), [Mate, Flush, Distance, Parallel, Perpendicular, Angle]);
+    assert_eq!(Constraint::fitting(Plane, Plane), [Mate, Flush, Distance, Parallel, Perpendicular, Angle, LimitDistance, LimitAngle]);
     assert_eq!(Constraint::fitting(Round, Round).first(), Some(&Concentric));
     assert_eq!(Constraint::fitting(Plane, Round).first(), Some(&Tangent));
     assert_eq!(Constraint::fitting(Point, Plane).first(), Some(&Distance));
@@ -110,7 +110,7 @@ fn the_type_row_offers_the_rules_the_references_fit() {
     for a in [Plane, Round, Point, Axis, Edge] {
         for b in [Plane, Round, Point, Axis, Edge] {
             let offered = Constraint::fitting(a, b);
-            for c in Constraint::ALL {
+            for c in Constraint::ALL.iter().copied() {
                 assert_eq!(offered.contains(&c), c.fit(a, b).is_some(), "{c:?} for {a:?}, {b:?}");
             }
         }
@@ -437,4 +437,125 @@ fn concentric_mate_dialog_loads_and_releases_rotation_lock() {
     assert_eq!(cmds[0].1["lock_rotation"], false);
     app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
     assert_eq!(app.session.doc.assembly.joints[0].kind, joints::JointKind::Cylindrical);
+}
+
+#[test]
+fn width_dialog_creates_four_face_mate_and_edits_position() {
+    let mut app = plate_and_block();
+    let (Asm::Constrain(mut f), mut inputs) = start(&app).unwrap() else { panic!("mate form") };
+    f.family = 1;
+    f.placement = 3;
+    f.percent = "25".into();
+    let mut active = 0;
+    sync_inputs(&app, &f, &mut inputs, &mut active);
+    assert_eq!(inputs.len(), 4);
+    for (input, point) in inputs.iter_mut().zip([[0., 20., 5.], [100., 20., 5.], [30., 50., 60.], [50., 50., 60.]]) {
+        input.items.push(face(&app, Vec3::from(point)));
+    }
+    let cmds = commands(&app, &f, &inputs).unwrap();
+    assert_eq!(cmds[0].1["type"], "width");
+    assert_eq!(cmds[0].1["percent"], 25.0);
+    let result = app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+    let id = result["joint"].as_u64().unwrap();
+    app.dialog = edit_constraint(&app, id);
+    assert_eq!(app.dialog.as_ref().unwrap().inputs.len(), 4);
+    let f = form(&mut app);
+    assert_eq!((f.family, f.placement, f.percent.as_str()), (1, 3, "25"));
+    f.placement = 2;
+    f.position = "12 mm".into();
+    let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
+    assert_eq!(cmds[0].0, "assembly.constraint.edit");
+    app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+    app.dialog = edit_constraint(&app, id);
+    assert_eq!(form(&mut app).position, "12 mm");
+}
+
+#[test]
+fn limit_dialog_keeps_bounds_when_reopened() {
+    for rule in [Constraint::LimitDistance, Constraint::LimitAngle] {
+        let mut app = plate_and_block();
+        picked(&mut app);
+        let f = form(&mut app);
+        f.rule = Some(rule);
+        f.minimum = "5".into();
+        f.maximum = "35".into();
+        let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
+        assert_eq!(cmds[0].1["type"], rule.name());
+        let result = app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+        let id = result["joint"].as_u64().unwrap();
+        app.dialog = edit_constraint(&app, id);
+        let f = form(&mut app);
+        assert_eq!(f.rule, Some(rule));
+        assert_eq!(f.minimum, "5");
+        assert_eq!(f.maximum, "35");
+        let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
+        assert_eq!(cmds[0].0, "assembly.constraint.edit");
+        assert_eq!(cmds[0].1["min"], "5");
+        assert_eq!(cmds[0].1["max"], "35");
+    }
+}
+
+#[test]
+fn advanced_modes_request_distinct_references_and_validate_percent() {
+    let app = plate_and_block();
+    let (Asm::Constrain(mut f), mut inputs) = start(&app).unwrap() else { panic!("mate form") };
+    let mut active = 0;
+    f.family = 2;
+    sync_inputs(&app, &f, &mut inputs, &mut active);
+    assert_eq!(inputs.iter().map(|i| i.accept).collect::<Vec<_>>(), [FACES, FACES, SNAPS]);
+    f.family = 1;
+    sync_inputs(&app, &f, &mut inputs, &mut active);
+    assert_eq!(inputs.iter().map(|i| i.accept).collect::<Vec<_>>(), [PLANAR_FACES; 4]);
+    for (input, point) in inputs.iter_mut().zip([[0., 20., 5.], [100., 20., 5.], [30., 50., 60.], [50., 50., 60.]]) {
+        input.items.push(face(&app, Vec3::from(point)));
+    }
+    f.placement = 3;
+    for invalid in ["NaN", "inf", "101", "-1", "hello"] {
+        f.percent = invalid.into();
+        assert!(commands(&app, &f, &inputs).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn slot_dialog_uses_named_end_faces_and_preserves_free_axial_motion() {
+    let mut app = SolveApp::new(Session::default(), Services::default());
+    let steps = [
+        ("component.create", json!({"name":"Guide"})),
+        ("solid.box", json!({"length":70,"width":30,"height":10,"corner":[-35,-15,0],"operation":"new"})),
+        ("sketch.create", json!({"name":"Slot outline","plane":"XY"})),
+        ("sketch.slot.center_to_center", json!({"p0":[-20,0],"p1":[20,0],"width":10})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"distance":10,"operation":"cut"})),
+        ("component.activate", json!({"component":"root"})),
+        ("component.create", json!({"name":"Pin"})),
+        ("solid.cylinder", json!({"radius":4,"height":20,"base":[80,0,0],"operation":"new"})),
+        ("component.activate", json!({"component":"root"})),
+        ("occurrence.ground", json!({"occurrence":"Guide:1","grounded":true})),
+    ];
+    for (id, params) in steps {
+        app.run(id, params).unwrap();
+    }
+    let (Asm::Constrain(mut f), mut inputs) = start(&app).unwrap() else { panic!("mate form") };
+    f.family = 2;
+    f.placement = 1;
+    let mut active = 0;
+    sync_inputs(&app, &f, &mut inputs, &mut active);
+    for (input, point) in inputs.iter_mut().zip([[-25., 0., 5.], [25., 0., 5.], [84., 0., 10.]]) {
+        input.items.push(face(&app, Vec3::from(point)));
+    }
+    let cmds = commands(&app, &f, &inputs).unwrap();
+    assert_eq!(cmds[0].1["type"], "slot");
+    let result = app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+    let pin = occ(&app, "Pin:1");
+    assert_eq!(result["dof"].as_array().unwrap().iter().find(|d| d["occurrence"] == pin).unwrap()["dof"], 3);
+    let id = result["joint"].as_u64().unwrap();
+    app.dialog = edit_constraint(&app, id);
+    assert_eq!(app.dialog.as_ref().unwrap().inputs.len(), 3);
+    assert!(app.dialog.as_ref().unwrap().inputs.iter().all(|i| i.items.len() == 1));
+    let f = form(&mut app);
+    assert_eq!((f.family, f.placement), (2, 1));
+    f.placement = 0;
+    let cmds = apply_commands(&app, app.dialog.as_ref().unwrap()).unwrap();
+    let result = app.run(&cmds[0].0, cmds[0].1.clone()).unwrap();
+    assert_eq!(result["dof"].as_array().unwrap().iter().find(|d| d["occurrence"] == pin).unwrap()["dof"], 2);
 }

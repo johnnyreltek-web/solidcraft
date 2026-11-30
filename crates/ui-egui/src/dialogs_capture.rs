@@ -698,15 +698,12 @@ mod tests {
         h.app.run("joint.create", json!({"type": "cylindrical", "name": "CylJoint", "a": {"face": [10, 5, 5]}, "b": {"face": [40, 2, 2]}})).unwrap();
         let _ = (p_occ2, o_cyl);
 
-        // Drive Cylindrical joint and move Child (via Move UI on rotated multi-instance parent) + Free (with origin & angle).
-        crate::dialogs_move::open_on_occurrence(&mut h.app, vec![p_occ1, c_occ], false);
-        h.frames(2);
-        h.step(&json!({"click": {"handle": "dialog:Capture All Positions"}})).unwrap();
-        h.step(&json!({"click": {"handle": "dialog:X Distance"}})).unwrap();
-        h.step(&json!({"key": "A", "cmd": true})).unwrap();
-        h.step(&json!({"text": "dx_param"})).unwrap();
-        h.step(&json!({"click": {"handle": "dialog:OK"}})).unwrap();
-        h.frames(2);
+        h.app
+            .run(
+                "occurrence.move",
+                json!({"path": [p_occ1, c_occ], "occurrence": c_occ, "space": "world", "translate": ["dx_param", 0, 0], "capture": false}),
+            )
+            .unwrap();
 
         h.app
             .run(

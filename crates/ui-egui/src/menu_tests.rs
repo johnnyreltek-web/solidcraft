@@ -1697,6 +1697,76 @@ fn units_menu_changes_the_design_units_and_new_designs_take_the_preference() {
 }
 
 #[test]
+fn capture_controls_stay_hidden_in_context_menus_and_saved_toolbar_pins() {
+    let mut app = sample_app();
+    let b = body(&app);
+    app.run("component.from_bodies", json!({"bodies": [b]})).unwrap();
+    let occurrence = app.session.doc.occurrences[0].id;
+    let component = app.session.doc.occurrences[0].component;
+    app.run("occurrence.ground", json!({"occurrence": occurrence, "grounded": false})).unwrap();
+    for pending in [false, true] {
+        if pending {
+            app.run("occurrence.move", json!({"occurrence": occurrence, "translate": [10, 0, 0], "capture": false})).unwrap();
+        }
+        for target in [Target::Component { id: component }, Target::Occurrence { path: vec![occurrence] }] {
+            let entries = context_menu::entries(&app, &target);
+            assert!(
+                !entries.iter().any(|item| matches!(item.id.as_str(), "component.capture_position" | "component.revert_position")),
+                "{target:?}, pending={pending}"
+            );
+        }
+    }
+    for id in ["component.capture_position", "component.revert_position"] {
+        crate::toolbar_custom::pin(&mut app, "MODEL", id).unwrap();
+        assert_eq!(crate::toolbar_custom::pinned_on(&app, "MODEL", id), None, "old saved pins must not restore {id}");
+        assert!(app.toolbar_custom.panels.values().any(|ids| ids.iter().any(|saved| saved == id)), "the saved preference is preserved");
+    }
+    crate::toolbar_custom::pin(&mut app, "MODEL", "solid.move").unwrap();
+    assert!(crate::toolbar_custom::pinned_on(&app, "MODEL", "solid.move").is_some());
+    app.start("sketch.create");
+    assert_eq!(app.tree.capture_prompt.as_deref(), Some("sketch.create"), "explicitly pending API moves still have recovery");
+}
+
+#[test]
+fn legacy_captured_joint_drive_still_asks_before_save_and_survives_reopen() {
+    let mut h = crate::scenario::Harness::new();
+    let sample = solidcraft_engine::sample::samples().into_iter().find(|sample| sample.name == "Hinge Assembly").unwrap();
+    h.app.session.run_script(&(sample.script)()).unwrap();
+    assert!(!h.app.session.doc.has_capture_position_timeline());
+    assert!(h.app.session.uncaptured_joint_count() > 0);
+    assert!(!crate::browser::needs_capture(&h.app, crate::browser::SAVE), "ordinary joint drives need no capture prompt");
+    let first_capture = h.app.run("component.capture_position", json!({})).unwrap()["feature"].as_u64().unwrap();
+    h.app.run("joint.drive", json!({"joint": "Hinge", "value": 90})).unwrap();
+    assert!(h.app.session.pending_moves.is_empty(), "this is joint recovery, not an API pending occurrence move");
+    assert!(h.app.session.uncaptured_joint_count() > 0);
+    assert!(crate::browser::needs_capture(&h.app, crate::browser::SAVE), "a legacy timeline capture would otherwise overwrite this drive on reopen");
+    h.app.start("sketch.create");
+    assert_eq!(h.app.tree.capture_prompt.as_deref(), Some("sketch.create"));
+    crate::browser::answer_capture(&mut h.app, "capture").unwrap();
+    assert!(h.app.dialog.is_some());
+    h.app.dialog = None;
+    assert!(!crate::browser::needs_capture(&h.app, crate::browser::SAVE));
+    assert!(h.app.session.doc.features.iter().any(|feature| feature.id == first_capture));
+    let values = h.app.session.doc.assembly.joints[0].values.clone();
+    assert!((values[0] - 90.0_f64.to_radians()).abs() < 1e-9);
+    let transforms: Vec<_> = h.app.session.doc.occurrences.iter().map(|occurrence| (occurrence.id, occurrence.transform)).collect();
+    let path = h.dir.join("legacy-joint-drive.sc");
+    h.app.run("file.save", json!({"path": path})).unwrap();
+    let mut reopened = Session::default();
+    reopened.execute("doc.open", &json!({"path": path})).unwrap();
+    assert_eq!(reopened.doc.assembly.joints[0].values, values);
+    let reopened_transforms: Vec<_> = reopened.doc.occurrences.iter().map(|occurrence| (occurrence.id, occurrence.transform)).collect();
+    assert_eq!(reopened_transforms.len(), transforms.len());
+    for ((id, actual), (expected_id, expected)) in reopened_transforms.iter().zip(&transforms) {
+        assert_eq!(id, expected_id);
+        for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+            assert!((actual - expected).abs() < 1e-8, "the driven joint pose survives reopen");
+        }
+    }
+    assert!(reopened.doc.features.iter().any(|feature| feature.id == first_capture));
+}
+
+#[test]
 fn an_uncaptured_move_asks_before_the_next_command() {
     let mut app = sample_app();
     let b = body(&app);

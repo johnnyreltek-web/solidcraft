@@ -1,0 +1,35 @@
+{
+  "en": {
+    "constrain.family": "Mate family",
+    "constrain.maximum_angle": "Maximum angle",
+    "constrain.maximum_distance": "Maximum distance",
+    "constrain.minimum_angle": "Minimum angle",
+    "constrain.minimum_distance": "Minimum distance",
+    "constrain.percent": "Position (%)",
+    "constrain.percent_invalid": "Enter a percentage from 0 to 100.",
+    "constrain.placement": "Position",
+    "constrain.placement_centered": "Centered",
+    "constrain.placement_distance": "Distance",
+    "constrain.placement_free": "Free",
+    "constrain.placement_percent": "Percent",
+    "constrain.position": "Position distance",
+    "constrain.rule_limit_angle": "Limit Angle",
+    "constrain.rule_limit_distance": "Limit Distance",
+    "constrain.rule_slot": "Slot",
+    "constrain.rule_width": "Width",
+    "constrain.slot_end_1": "Slot end face 1",
+    "constrain.slot_end_2": "Slot end face 2",
+    "constrain.slot_hint": "Pick both cylindrical end faces of a straight slot, then the pin cylinder or axis.",
+    "constrain.slot_pin": "Pin cylinder / axis",
+    "constrain.slot_pin_hint": "Pick a cylindrical face, circular edge or axis on the moving pin.",
+    "constrain.standard_family": "Standard / Limits",
+    "constrain.width_hint": "Pick two parallel faces on the enclosing part, then two parallel faces on the moving tab.",
+    "constrain.width_tab_1": "Tab face 1",
+    "constrain.width_tab_2": "Tab face 2",
+    "constrain.width_wall_1": "Width face 1",
+    "constrain.width_wall_2": "Width face 2"
+  },
+  "en-GB": {
+    "constrain.placement_centered": "Centred"
+  }
+}

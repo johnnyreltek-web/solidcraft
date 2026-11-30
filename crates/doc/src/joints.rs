@@ -170,6 +170,9 @@ pub enum Snap {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         snap: Option<Box<Snap>>,
     },
+    /// The two equal-radius cylindrical ends of a straight slot. Persistent faces resolve
+    /// its centreline on every solve; the pin retains free axial travel.
+    Slot { a: FacePick, b: FacePick },
     /// An axis (the side's own origin axis "X"|"Y"|"Z", a construction axis, a placement's origin
     /// datum, or model edge/axis): z along the axis, x square to z (or `x` if given). Origin at
     /// `pick` projected onto the axis line, or the axis origin when `pick` is None.
@@ -441,7 +444,7 @@ impl Snap {
     fn uses_body_only_cache(&self) -> bool {
         match self {
             Snap::FaceCenter { .. } | Snap::Edge { .. } | Snap::CircleCenter { .. } => true,
-            Snap::BetweenFaces { snap: None, .. } => true,
+            Snap::BetweenFaces { snap: None, .. } | Snap::Slot { .. } => true,
             Snap::BetweenFaces { snap: Some(inner), .. } => {
                 matches!(
                     inner.as_ref(),
@@ -465,6 +468,9 @@ impl Snap {
         }
         if let Snap::Edge { edge, face, corner, .. } = self {
             out.extend(edge.iter().chain(face.iter()).chain(corner.iter()));
+        }
+        if let Snap::Slot { a, b } = self {
+            out.extend([&a.face, &b.face]);
         }
         if let Snap::BetweenFaces { a, b, snap } = self {
             out.extend([&a.face, &b.face]);
@@ -492,6 +498,7 @@ impl Snap {
                 out.extend(x.as_mut().into_iter().flat_map(XRef::geometry_names_mut));
             }
             Snap::Edge { edge, face, corner, .. } => out.extend(edge.iter_mut().chain(face.iter_mut()).chain(corner.iter_mut())),
+            Snap::Slot { a, b } => out.extend([&mut a.face, &mut b.face]),
             Snap::BetweenFaces { a, b, snap } => {
                 out.extend([&mut a.face, &mut b.face]);
                 if let Some(inner) = snap {
@@ -568,6 +575,7 @@ impl Snap {
                     && b.pick.is_finite()
                     && snap.as_ref().is_none_or(|s| !matches!(s.as_ref(), Snap::BetweenFaces { .. }) && s.is_finite())
             }
+            Snap::Slot { a, b } => a.pick.is_finite() && b.pick.is_finite() && !a.face.is_empty() && !b.face.is_empty(),
             Snap::SketchPoint { sketch, point, x } => *sketch != 0 && !point.is_empty() && point.len() <= 512 && x_ok(x),
         }
     }
@@ -623,6 +631,10 @@ pub enum JointKind {
     Slider,
     Cylindrical,
     PinSlot,
+    /// A pin follows a straight slot, retaining spin and axial travel.
+    Slot,
+    /// Free translation and Euler turns with a bounded angle between the reference axes.
+    LimitAngle,
     Planar,
     Ball,
     /// B's z stays parallel to A's (against it unless flipped); B moves and turns about z freely.
@@ -649,6 +661,8 @@ impl JointKind {
             "slider" | "slide" => JointKind::Slider,
             "cylindrical" => JointKind::Cylindrical,
             "pinslot" => JointKind::PinSlot,
+            "slot" => JointKind::Slot,
+            "limitangle" => JointKind::LimitAngle,
             "planar" => JointKind::Planar,
             "ball" => JointKind::Ball,
             "parallel" => JointKind::Parallel,
@@ -668,6 +682,8 @@ impl JointKind {
             JointKind::Slider => &["distance"],
             JointKind::Cylindrical => &["angle", "distance"],
             JointKind::PinSlot => &["angle", "slide"],
+            JointKind::Slot => &["angle", "slide", "distance"],
+            JointKind::LimitAngle => &["x", "y", "z", "turn", "angle", "spin"],
             JointKind::Planar => &["x", "y", "angle"],
             JointKind::Ball => &["yaw", "pitch", "roll"],
             JointKind::Parallel => &["x", "y", "z", "angle"],
@@ -687,6 +703,8 @@ impl JointKind {
         matches!(
             self,
             JointKind::Parallel
+                | JointKind::Slot
+                | JointKind::LimitAngle
                 | JointKind::Perpendicular
                 | JointKind::Angle
                 | JointKind::PointOnPlane
@@ -698,7 +716,7 @@ impl JointKind {
 
 /// The assembly constraint a joint was made as (`assembly.constraint.create`): the rule in the
 /// words of the Constrain dialog. The joint itself is an ordinary joint of the kind the rule needs
-/// (a mate is planar, a concentric constraint cylindrical); the solver never reads this.
+/// (a mate is planar, a concentric constraint cylindrical). Advanced rules also carry geometric bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Constraint {
@@ -725,12 +743,16 @@ pub enum Constraint {
     /// A part midway between two parallel faces (planar): one side a between-faces reference,
     /// the other a plane — its datum, its own face pair, or a plain face or plane.
     Center,
+    Width,
+    Slot,
+    LimitDistance,
+    LimitAngle,
 }
 
 impl Constraint {
     /// Rules that can be offered from reference shapes alone, likeliest first. Center is picked
     /// separately: a plane shape alone does not say whether it came from a pair of faces.
-    pub const ALL: [Constraint; 10] = [
+    pub const ALL: &[Constraint] = &[
         Constraint::Mate,
         Constraint::Flush,
         Constraint::Concentric,
@@ -741,6 +763,8 @@ impl Constraint {
         Constraint::Parallel,
         Constraint::Perpendicular,
         Constraint::Angle,
+        Constraint::LimitDistance,
+        Constraint::LimitAngle,
     ];
 
     /// The rule's command name (`mate`, `point_on_axis`).
@@ -757,6 +781,10 @@ impl Constraint {
             Constraint::Tangent => "tangent",
             Constraint::PointOnAxis => "point_on_axis",
             Constraint::Center => "center",
+            Constraint::Width => "width",
+            Constraint::Slot => "slot",
+            Constraint::LimitDistance => "limit_distance",
+            Constraint::LimitAngle => "limit_angle",
         }
     }
 
@@ -773,7 +801,7 @@ impl Constraint {
         let spot = |s: RefShape| matches!(s, Point | Edge);
         // An orientation rule turns b by both references' directions: a point has none (its frame's
         // z is only a default), so it fits none of them.
-        let directed = a != Point && b != Point;
+        let directed = !matches!(a, Point | Slot) && !matches!(b, Point | Slot);
         // A rule between one plane or axis and something else: the plane or axis on side a.
         let onto = |kind, want: &dyn Fn(RefShape) -> bool, other_ok: &dyn Fn(RefShape) -> bool| {
             if want(a) && other_ok(b) {
@@ -787,6 +815,10 @@ impl Constraint {
         match (self, a, b) {
             (Constraint::Mate, Plane, Plane) => fixed(JointKind::Planar, false),
             (Constraint::Center, Plane, Plane) => facing(JointKind::Planar),
+            (Constraint::Width, Plane, Plane) => facing(JointKind::Parallel),
+            (Constraint::Slot, Slot, Round | Axis) => facing(JointKind::Slot),
+            (Constraint::LimitDistance, Plane, Plane) => facing(JointKind::Parallel),
+            (Constraint::LimitAngle, ..) if directed => fixed(JointKind::LimitAngle, true),
             (Constraint::Flush, Plane, Plane) => fixed(JointKind::Planar, true),
             (Constraint::Distance, Plane, Plane) => facing(JointKind::Planar),
             (Constraint::Distance, ..) => onto(JointKind::PointOnPlane, &|s| s == Plane, &|s| s == Round || spot(s)),
@@ -803,7 +835,7 @@ impl Constraint {
 
     /// The rules references of shapes `a` and `b` fit, the likeliest first.
     pub fn fitting(a: RefShape, b: RefShape) -> Vec<Constraint> {
-        Constraint::ALL.into_iter().filter(|c| c.fit(a, b).is_some()).collect()
+        Constraint::ALL.iter().copied().filter(|c| c.fit(a, b).is_some()).collect()
     }
 
     /// Case, spaces, `_` and `-` are ignored; `coincident` and `axis` are also taken.
@@ -813,7 +845,9 @@ impl Constraint {
             "coincident" => Some(Constraint::Mate),
             "axis" => Some(Constraint::Concentric),
             "center" | "centered" => Some(Constraint::Center),
-            _ => Constraint::ALL.into_iter().find(|c| c.name().replace('_', "") == key),
+            "width" => Some(Constraint::Width),
+            "slot" => Some(Constraint::Slot),
+            _ => Constraint::ALL.iter().copied().find(|c| c.name().replace('_', "") == key),
         }
     }
 }
@@ -829,6 +863,8 @@ pub enum RefShape {
     Point,
     /// A datum or construction axis: a line, with no rim or radius.
     Axis,
+    /// A straight slot centreline, resolved from two cylindrical end faces.
+    Slot,
     /// A straight or curved edge that is not round: its middle (or a corner), and the direction of
     /// the face it bounds.
     Edge,
@@ -840,6 +876,7 @@ impl RefShape {
         match snap {
             Snap::FaceCenter { .. } | Snap::Frame { .. } | Snap::Plane { .. } | Snap::BetweenFaces { .. } => RefShape::Plane,
             Snap::Axis { .. } => RefShape::Axis,
+            Snap::Slot { .. } => RefShape::Slot,
             Snap::CircleCenter { .. } => RefShape::Round,
             Snap::Edge { .. } => RefShape::Edge,
             Snap::Point { .. } | Snap::SketchPoint { .. } => RefShape::Point,
@@ -904,9 +941,32 @@ pub struct Joint {
     /// The assembly constraint it was made as; `None` for a joint made as a joint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub constraint: Option<Constraint>,
+    /// Positioning options for width and straight-slot mates. Absent in older designs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advanced: Option<AdvancedMate>,
     /// Per value: what a simulator reads (`JointDynamics`). The joint solver does not use them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dynamics: Vec<Option<JointDynamics>>,
+}
+
+/// Position within a width clearance or a straight slot's centreline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MateMode {
+    #[default]
+    Centered,
+    Free,
+    Distance,
+    Percent,
+}
+
+/// Authored options; dimensions are re-evaluated against the referenced geometry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AdvancedMate {
+    pub mode: MateMode,
+    /// Distance from the negative end of the available travel, expressed in millimetres.
+    pub position: String,
+    pub percent: f64,
 }
 
 impl Joint {
@@ -1131,6 +1191,15 @@ pub fn expressed_limits(params: &Params, j: &Joint) -> Result<Vec<Option<(f64, f
         if let Some(slot) = limits.get_mut(i) {
             *slot = Some((lo, hi));
         }
+    }
+    if j.constraint == Some(Constraint::LimitAngle)
+        && !limits
+            .get(4)
+            .copied()
+            .flatten()
+            .is_some_and(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo >= 0.0 && hi <= std::f64::consts::PI && lo <= hi)
+    {
+        return Err(DocError::Invalid("angular limits must lie between 0 and 180 degrees".into()));
     }
     Ok(limits)
 }
@@ -1479,10 +1548,11 @@ pub fn motion(kind: JointKind, q: &[f64]) -> Mat {
         JointKind::Slider => shift(0.0, 0.0, v(0)),
         JointKind::Cylindrical => mat_mul(&rot_z(v(0)), &shift(0.0, 0.0, v(1))),
         JointKind::PinSlot => mat_mul(&shift(v(1), 0.0, 0.0), &rot_z(v(0))),
+        JointKind::Slot => mat_mul(&shift(v(1), 0.0, v(2)), &rot_z(v(0))),
         JointKind::Planar => mat_mul(&shift(v(0), v(1), 0.0), &rot_z(v(2))),
         JointKind::Ball => mat_mul(&mat_mul(&rot_z(v(0)), &rot_y(v(1))), &rot_z(v(2))),
         JointKind::Parallel => mat_mul(&shift(v(0), v(1), v(2)), &rot_z(v(3))),
-        JointKind::Perpendicular | JointKind::Angle => mat_mul(&shift(v(0), v(1), v(2)), &rot_z(v(3))),
+        JointKind::Perpendicular | JointKind::Angle | JointKind::LimitAngle => mat_mul(&shift(v(0), v(1), v(2)), &rot_z(v(3))),
         // Their turn is about B's origin, after the offset (`tail`).
         JointKind::PointOnPlane => shift(v(0), v(1), 0.0),
         JointKind::PointOnLine => shift(0.0, 0.0, v(0)),
@@ -1503,6 +1573,7 @@ fn tail(j: &Joint, q: &[f64]) -> Mat {
     match j.kind {
         JointKind::Perpendicular => mat_mul(&rot_x(std::f64::consts::FRAC_PI_2), &rot_z(v(4))),
         JointKind::Angle => mat_mul(&rot_x(j.angle), &rot_z(v(4))),
+        JointKind::LimitAngle => mat_mul(&rot_x(v(4)), &rot_z(v(5))),
         JointKind::LineOnPlane => mat_mul(&rot_y(std::f64::consts::FRAC_PI_2), &rot_z(v(3))),
         JointKind::PointOnPlane => turn_zyx(v(2), v(3), v(4)),
         JointKind::PointOnLine => turn_zyx(v(1), v(2), v(3)),
@@ -1755,6 +1826,7 @@ fn resolve_snap(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<Mat>
             };
             frame_with_x_policy(origin, n, x_axis, o.snap.strict_alignment()).ok_or_else(bad)
         }
+        Snap::Slot { .. } => slot_geometry(doc, st, o).map(|(frame, _, _)| frame),
         Snap::BetweenFaces { a, b, snap } => {
             let comp = component_of(doc, o.occurrence)?;
             // Use a stable wall as the normal source, including for faces parallel only within
@@ -1824,6 +1896,74 @@ fn resolve_snap(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<Mat>
             frame_with_x_policy(origin, z, x_axis, o.snap.strict_alignment()).ok_or_else(bad)
         }
     }
+}
+
+/// Resolve a straight slot's persistent cylindrical end faces in its part coordinates.
+pub fn slot_geometry(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<(Mat, f64, f64)> {
+    let Snap::Slot { a, b } = &o.snap else { return Err(DocError::Invalid("slot requires two cylindrical end faces".into())) };
+    if a.face == b.face {
+        return Err(DocError::Invalid("slot requires two different cylindrical end faces".into()));
+    }
+    face::check_straight_slot(doc, st, component_of(doc, o.part())?, a, b)?;
+    let side =
+        |pick: &FacePick| JointOrigin::new(o.part(), Snap::CircleCenter { pick: pick.pick, face: Some(pick.face.clone()), end: None, x: None });
+    let (a, b) = (side(a), side(b));
+    let (fa, fb) = (resolve_origin(doc, st, &a)?, resolve_origin(doc, st, &b)?);
+    solidcore_ops::affine::straight_slot_frame(&fa, doc.origin_radius(st, &a)?, &fb, doc.origin_radius(st, &b)?)
+        .map_err(|_| DocError::Invalid("slot ends need distinct parallel axes and equal radii".into()))
+}
+
+/// Separation of a persistent planar face pair; sizes are independent of assembly placement.
+pub fn width_span(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<f64> {
+    let Snap::BetweenFaces { a, b, .. } = &o.snap else { return Err(DocError::Invalid("width requires two planar faces on each part".into())) };
+    let comp = component_of(doc, o.part())?;
+    let (pa, na) = face::between_face(doc, st, comp, a)?.wall_plane(&a.face)?;
+    let (pb, nb) = face::between_face(doc, st, comp, b)?.wall_plane(&b.face)?;
+    let xyz = |v: Vec3| [v.x, v.y, v.z];
+    solidcore_ops::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb))
+        .map_err(|_| DocError::Invalid("width requires distinct parallel planar faces".into()))
+}
+
+/// Refresh the range of a width or straight-slot mate from exact referenced geometry.
+/// Invalid or vanished geometry is an error rather than retaining stale travel limits.
+pub fn advanced_range(doc: &Document, st: &ModelState, j: &Joint) -> Result<Option<(usize, (f64, f64))>> {
+    let Some(options) = &j.advanced else { return Ok(None) };
+    let (index, span) = match j.constraint {
+        Some(Constraint::Width) => {
+            let span = width_span(doc, st, &j.a)? - width_span(doc, st, &j.b)?;
+            if span < -1e-7 {
+                return Err(DocError::Invalid("width tab is wider than its enclosing faces".into()));
+            }
+            (2, span.max(0.0))
+        }
+        Some(Constraint::Slot) => {
+            let (_, length, radius) = slot_geometry(doc, st, &j.a)?;
+            if RefShape::of(&j.b.snap) == RefShape::Round && doc.origin_radius(st, &j.b)? > radius + 1e-7 {
+                return Err(DocError::Invalid("slot pin radius exceeds the slot end radius".into()));
+            }
+            (1, length)
+        }
+        _ => return Err(DocError::Invalid("positioning options require a width or slot mate".into())),
+    };
+    if !options.percent.is_finite() || !(0.0..=100.0).contains(&options.percent) {
+        return Err(DocError::Invalid("mate percent must be between 0 and 100".into()));
+    }
+    let position = Params::new(doc).eval(&options.position, crate::expr::Kind::Length)?;
+    if !position.is_finite() || position.abs() >= MAX_EXPR_VALUE {
+        return Err(DocError::Invalid("mate position must be finite and smaller than 1e9 mm".into()));
+    }
+    let fixed = match options.mode {
+        MateMode::Free => return Ok(Some((index, (-span / 2.0, span / 2.0)))),
+        MateMode::Centered => 0.0,
+        MateMode::Distance => {
+            if !(0.0..=span).contains(&position) {
+                return Err(DocError::Invalid(format!("mate position must be between 0 and {span} mm")));
+            }
+            position - span / 2.0
+        }
+        MateMode::Percent => span * (options.percent / 100.0 - 0.5),
+    };
+    Ok(Some((index, (fixed, fixed))))
 }
 
 /// The transform from an origin's part to its `occurrence`, through the occurrences `inside`
@@ -2046,10 +2186,12 @@ pub fn joint_values(asm: &Assembly) -> BTreeMap<u64, Vec<f64>> {
 /// side of the datum - and `flip` asks for the mated relation.
 pub fn flip_of(j: &Joint) -> Mat {
     // An angle relation's `angle` is its tilt (`tail`); a perpendicular one has none.
-    let turn = if matches!(j.kind, JointKind::Angle | JointKind::Perpendicular) { 0.0 } else { j.angle };
+    let turn = if matches!(j.kind, JointKind::Angle | JointKind::LimitAngle | JointKind::Perpendicular) { 0.0 } else { j.angle };
     let mut m = rot_z(turn);
     m[3][2] = j.offset;
-    let datums = matches!(j.a.snap, Snap::Plane { .. } | Snap::Axis { .. }) && matches!(j.b.snap, Snap::Plane { .. } | Snap::Axis { .. });
+    let datums = j.kind != JointKind::LimitAngle
+        && matches!(j.a.snap, Snap::Plane { .. } | Snap::Axis { .. })
+        && matches!(j.b.snap, Snap::Plane { .. } | Snap::Axis { .. });
     if datums == j.flip { mat_mul(&m, &[[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]) } else { m }
 }
 
@@ -2710,11 +2852,23 @@ fn loop_dof(tree: &Tree, closing: &[u64], asm: &Assembly, vals: &Values, dof: &m
         if let Some(&(from, joint, _)) = tree.parent.get(occ)
             && let (Some(&parent_dof), Some(j)) = (dof.get(&from), tree.joints.get(&joint))
         {
-            let bound = parent_dof.saturating_add(j.kind.dofs().len()).min(6);
+            let bound = parent_dof.saturating_add((0..j.kind.dofs().len()).filter(|i| free_coordinate(j, *i)).count()).min(6);
             dof.entry(*occ).and_modify(|d| *d = (*d).min(bound)).or_insert(bound);
         }
     }
     recomputed
+}
+
+/// An equal lower and upper bound holds this coordinate, including positioned width/slot mates.
+fn free_coordinate(j: &Joint, i: usize) -> bool {
+    // At a fixed pole the two azimuths describe the same physical spin.
+    if j.kind == JointKind::LimitAngle
+        && i == 5
+        && j.limits.get(4).copied().flatten().is_some_and(|(lo, hi)| lo == hi && (lo == 0.0 || lo == std::f64::consts::PI))
+    {
+        return false;
+    }
+    !j.limits.get(i).copied().flatten().is_some_and(|(lo, hi)| lo == hi)
 }
 
 /// One closing joint's single loop: `(closing_joint, joints_around, unknown_values)`.
@@ -2944,6 +3098,7 @@ fn free_motion(
     watched: Watched,
 ) -> Option<usize> {
     let LoopReach { values, closers, .. } = reach;
+    let values: Vec<_> = values.iter().copied().filter(|(id, i)| tree.joints.get(id).is_some_and(|j| free_coordinate(j, *i))).collect();
     let (n, gaps) = (values.len(), closers.len() * 9);
     // How many ways it moves at a pose, with the loops kept closed.
     let mut free_at = |at: &Values| -> Option<usize> {
@@ -3087,6 +3242,17 @@ fn close_group_by(
     vars: Vec<(u64, usize)>,
 ) -> Option<BTreeMap<(u64, usize), f64>> {
     let bounds = limit_bounds(tree, &vars);
+    let tilts: Vec<([usize; 3], bool)> = tree
+        .joints
+        .values()
+        .filter(|j| j.kind == JointKind::LimitAngle)
+        .filter_map(|j| {
+            Some((
+                [vars.iter().position(|v| *v == (j.id, 3))?, vars.iter().position(|v| *v == (j.id, 4))?, vars.iter().position(|v| *v == (j.id, 5))?],
+                !j.flip,
+            ))
+        })
+        .collect();
     // Closer than the conflict check needs: 1e-7 mm, and turns of 1e-10 rad across the loop.
     let tol = (1e-10 * scale).min(1e-7);
     let stored: Vec<f64> = vars.iter().map(|(id, i)| vals.get(id).and_then(|q| q.get(*i)).copied().unwrap_or(0.0)).collect();
@@ -3130,6 +3296,22 @@ fn close_group_by(
     let stride = |a: &Values, b: &Values| -> f64 {
         let mut most = 0.0f64;
         for j in around.iter().filter_map(|id| tree.joints.get(id)) {
+            if j.kind == JointKind::LimitAngle {
+                let three = |v: &Values| {
+                    v.get(&j.id).and_then(|q| Some([*q.get(3)?, *q.get(4)? + if j.flip { 0.0 } else { std::f64::consts::PI }, *q.get(5)?]))
+                };
+                // ZXZ and ZYZ triples differ by one fixed conjugation, so their relative
+                // rotation angle is identical. This ignores neutral azimuth changes at poles.
+                if let (Some(p), Some(q)) = (three(a), three(b)) {
+                    most = most.max(reach::ball_turn_between(p, q) / 5f64.to_radians());
+                }
+                for i in 0..3 {
+                    if let (Some(p), Some(q)) = (a.get(&j.id).and_then(|v| v.get(i)), b.get(&j.id).and_then(|v| v.get(i))) {
+                        most = most.max((q - p).abs() / (0.05 * scale));
+                    }
+                }
+                continue;
+            }
             if j.kind == JointKind::Ball {
                 // A ball joint by how far it turns.
                 let three = |v: &Values| v.get(&j.id).and_then(|q| Some([*q.first()?, *q.get(1)?, *q.get(2)?]));
@@ -3180,7 +3362,7 @@ fn close_group_by(
     let mut x = x0;
     let start = largest(&gaps(&x, 0.0)?);
     let loose = loose_gap(scale);
-    let tol = match close_within(&mut |x| gaps(x, 0.0), &mut x, &free, tol, loose)? {
+    let tol = match close_with_tilt_seeds(&mut |x| gaps(x, 0.0), &mut x, &free, tol, loose, &tilts)? {
         t if t > tol && moves.is_empty() && start <= t => return Some(BTreeMap::new()),
         t => t,
     };
@@ -3194,7 +3376,7 @@ fn close_group_by(
         let mut trial = x.clone();
         // Each step as closed as the start, or within the conflict check where the loop's gap
         // grows as it moves (axes a hair out of parallel, #6211).
-        if close_within(&mut |x| gaps(x, t1), &mut trial, &free, tol, loose).is_some() {
+        if close_with_tilt_seeds(&mut |x| gaps(x, t1), &mut trial, &free, tol, loose, &tilts).is_some() {
             // A step that moved some loop value too far (through a link and a limit, or close to
             // a dead point) is taken again in halves.
             let next = effective(&trial, t1);
@@ -3221,6 +3403,66 @@ fn close_group_by(
         .collect();
     *vals = work;
     Some(moved)
+}
+
+/// At a ZXZ pole the azimuth is arbitrary. Retry equivalent pole coordinates so a
+/// bounded tilt can leave that pole in either tangent direction without dropping its limits.
+fn close_with_tilt_seeds(
+    f: &mut dyn FnMut(&[f64]) -> Option<Vec<f64>>,
+    x: &mut Vec<f64>,
+    bounds: &[(f64, f64)],
+    tol: f64,
+    loose: f64,
+    tilts: &[([usize; 3], bool)],
+) -> Option<f64> {
+    let start = x.clone();
+    if let Some(t) = close_within(f, x, bounds, tol, loose) {
+        return Some(t);
+    }
+    let poles: Vec<_> = tilts
+        .iter()
+        .filter_map(|&([turn, tilt, spin], flipped)| {
+            let angle = *start.get(tilt)?;
+            let sign = if angle.abs() < 1e-8 {
+                -1.0
+            } else if (angle - std::f64::consts::PI).abs() < 1e-8 {
+                1.0
+            } else {
+                return None;
+            };
+            Some((turn, spin, if flipped { -sign } else { sign }))
+        })
+        .collect();
+    if poles.is_empty() {
+        return None;
+    }
+    const SHIFTS: [f64; 4] = [0.0, std::f64::consts::FRAC_PI_2, -std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
+    // First move every pole together, then bounded combinations. A pair of coincident
+    // limit mates must both leave their singular chart in the same solve attempt.
+    for seed in 0usize..64 {
+        let mut trial = start.clone();
+        let mut code = seed.saturating_sub(2);
+        for &(turn, spin, sign) in &poles {
+            let which = if seed < 3 {
+                seed + 1
+            } else {
+                let digit = code % 4;
+                code /= 4;
+                digit
+            };
+            let shift = *SHIFTS.get(which)?;
+            *trial.get_mut(turn)? += shift;
+            *trial.get_mut(spin)? += sign * shift;
+        }
+        if !trial.iter().zip(bounds).all(|(v, (lo, hi))| v >= lo && v <= hi) {
+            continue;
+        }
+        if let Some(t) = close_within(f, &mut trial, bounds, tol, loose) {
+            *x = trial;
+            return Some(t);
+        }
+    }
+    None
 }
 
 fn largest(r: &[f64]) -> f64 {
@@ -3653,6 +3895,10 @@ fn build<'a>(doc: &'a Document, st: &'a ModelState, held_contents: &'a [Joint], 
             sol.errors.push((j.id, j.name.clone(), e.to_string()));
             continue;
         }
+        if let Err(e) = advanced_range(doc, st, j) {
+            sol.errors.push((j.id, j.name.clone(), e.to_string()));
+            continue;
+        }
         match (resolve(&j.a), resolve(&j.b)) {
             (Ok(fa), Ok(fb)) => {
                 frames.insert(j.id, JointFrames::new(j.offset_frame_a(fa), fb));
@@ -3775,7 +4021,7 @@ fn build<'a>(doc: &'a Document, st: &'a ModelState, held_contents: &'a [Joint], 
             tree.order.push(other);
             let (mut own, mut common) = moved_by.get(&occ).cloned().unwrap_or_default();
             if let Some(j) = tree.joints.get(&j_id) {
-                for v in (0..j.kind.dofs().len()).map(|i| (j.id, i)) {
+                for v in (0..j.kind.dofs().len()).filter(|i| free_coordinate(j, *i)).map(|i| (j.id, i)) {
                     match sources.get(&v) {
                         Some(from) => common.extend(from.iter().copied()),
                         None if shared.contains(&v) => {
@@ -3865,7 +4111,7 @@ fn build<'a>(doc: &'a Document, st: &'a ModelState, held_contents: &'a [Joint], 
                 tree.order.push(other);
                 let (mut own, mut common) = moved_by.get(&occ).cloned().unwrap_or_default();
                 if let Some(j) = tree.joints.get(&j_id) {
-                    for v in (0..j.kind.dofs().len()).map(|i| (j.id, i)) {
+                    for v in (0..j.kind.dofs().len()).filter(|i| free_coordinate(j, *i)).map(|i| (j.id, i)) {
                         match sources.get(&v) {
                             Some(from) => common.extend(from.iter().copied()),
                             None if shared.contains(&v) => {
@@ -4231,6 +4477,7 @@ mod tests {
                 base_values: None,
                 base_exprs: Vec::new(),
                 constraint: None,
+                advanced: None,
                 dynamics: Vec::new(),
             })
             .collect();

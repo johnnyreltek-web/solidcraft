@@ -171,3 +171,33 @@ Use `lock_rotation: true` with concentric to retain its current rotation and lea
 The saved locked mate uses the existing slider representation. Old joint command IDs and saved
 assemblies remain compatible; UI menus prefer mates. Tangent currently covers cylinder–plane
 references. This build does not claim every SolidWorks geometry pairing or advanced mate.
+
+
+### Width, straight Slot, and limit mates
+
+`assembly.constraint.create` supports `width`, `slot`, `limit_distance`, and `limit_angle`.
+Use `assembly.constraint.edit` for their options; `joint.drive` still drives free coordinates.
+Width takes `a: {occurrence, faces: [point, point]}` for the enclosing planes and the same
+shape on `b` for the tab. Its clearance is enclosing width minus tab width; oversized tabs
+are refused. Slot takes `a: {occurrence, slot: [end_face_point, end_face_point]}` and a
+cylindrical `face`/`circle` or `axis` on `b`. Ends must have equal radii and parallel axes,
+belong to one body and share two parallel planar side walls. Curved and disconnected paths
+are refused. Slot travel follows the straight centerline between the end axes; pin spin
+and axial sliding stay free. A cylindrical pin cannot exceed the slot end radius.
+
+Width/Slot accept `mode: "centered" | "free" | "distance" | "percent"`. Width defaults to
+centered; Slot defaults to free. `position` is a length/expression from the negative travel
+end (0 through clearance or centerline length); `percent` is 0 through 100 (50 is centered).
+Geometry changes refresh the permitted travel. Fixed positioning leaves Width three DOF
+and Slot two; free positioning leaves Width four and Slot three. Slot coordinates are
+`[angle, slide, distance]` (pin spin, centered travel, axial travel); Width is `[x,y,z,angle]`
+with centered clearance coordinate `z`. These mates do not enforce collision contact.
+
+Limit Distance takes two planar references and `min`, `max` lengths/expressions: signed
+separation along the first reference's normal, leaving two in-plane translations and spin.
+Its `[x,y,z,angle]` coordinate `z` is limited. Limit Angle takes two directed references and
+`min`, `max` angles in degrees/expressions between 0 and 180; it leaves all translations
+and in-range orientation free. Coordinates are `[x,y,z,turn,angle,spin]`; only `angle` is
+bounded. Default angle is the direct angle between the reference axes/normals; flip uses
+its supplement. Limit creation preserves an in-range pose, and projects out-of-range
+poses to the nearest allowed orientation or separation. Equal limits hold one coordinate.

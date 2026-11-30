@@ -507,7 +507,16 @@ const CONFIGURE: &[&str] = &["parameters.change", "config.table", "config.config
 /// itself after every edit, so a Solve button (and the search hit for it) only confuses; drawn 3D
 /// points are moved with the triad that appears when one is clicked, not a Move button. People
 /// reset every toolbar tab from Customize Toolbar, which asks first; the command never asks.
-pub const AGENT_ONLY: &[&str] = &["joint.create", "joint.as_built", "joint.origin", "sketch.solve", "sketch.move3d", "view.toolbar_reset_all"];
+pub const AGENT_ONLY: &[&str] = &[
+    "component.capture_position",
+    "component.revert_position",
+    "joint.create",
+    "joint.as_built",
+    "joint.origin",
+    "sketch.solve",
+    "sketch.move3d",
+    "view.toolbar_reset_all",
+];
 
 pub const SECTIONS: &[Section] = &[
     Section {
@@ -674,12 +683,7 @@ pub const SECTIONS: &[Section] = &[
             "joint.reach",
         ],
     },
-    Section {
-        tab: "ASSEMBLE",
-        panel: "POSITION",
-        promoted: 4,
-        ids: &["occurrence.move", "occurrence.ground", "component.capture_position", "component.revert_position"],
-    },
+    Section { tab: "ASSEMBLE", panel: "POSITION", promoted: 4, ids: &["occurrence.move", "occurrence.ground"] },
     Section {
         tab: "ASSEMBLE",
         panel: "MOTION",
@@ -950,12 +954,10 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("render.preflight", "Check"),
     ("appearance.assign", "Appearance"),
     ("component.activate.parent", "Parent"),
-    ("component.capture_position", "Capture Pos."),
     ("component.create", "New Comp."),
     ("component.from_bodies", "From Bodies"),
     ("component.insert_design", "Insert"),
     ("component.properties", "Properties"),
-    ("component.revert_position", "Revert Pos."),
     ("config.table", "Config Table"),
     ("contact.check", "Contact"),
     ("contact.enable_sets", "Contact Sets"),

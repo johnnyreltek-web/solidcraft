@@ -600,6 +600,8 @@ pub(crate) fn script_steps(doc: &Document, has_body: &dyn Fn(&str) -> bool, own:
             solidcraft_doc::joints::JointKind::Slider => "slider",
             solidcraft_doc::joints::JointKind::Cylindrical => "cylindrical",
             solidcraft_doc::joints::JointKind::PinSlot => "pin_slot",
+            solidcraft_doc::joints::JointKind::Slot => "slot",
+            solidcraft_doc::joints::JointKind::LimitAngle => "limit_angle",
             solidcraft_doc::joints::JointKind::Planar => "planar",
             solidcraft_doc::joints::JointKind::Ball => "ball",
             solidcraft_doc::joints::JointKind::Parallel => "parallel",

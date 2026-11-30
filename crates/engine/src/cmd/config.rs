@@ -2091,6 +2091,7 @@ mod tests {
             base_values: None,
             base_exprs: Vec::new(),
             constraint: None,
+            advanced: None,
             dynamics: Vec::new(),
         };
 

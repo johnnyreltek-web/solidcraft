@@ -1331,8 +1331,6 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
     let shared = placing && crate::dialogs_move::moves_shared(app, d);
     // A component just pasted is placed, not copied.
     let pasted = crate::dialogs_move::pasted(d);
-    // Picked components moved earlier and not captured: Revert Position puts just them back.
-    let revertible = if placing { crate::dialogs_move::revertible(app, d) } else { Vec::new() };
     let unresolved_axis = unresolved_coil_axis(d, &app.session);
     match &mut d.kind {
         Kind::Revolve { angle, operation, .. } => {
@@ -1689,13 +1687,8 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
                 );
             }
             if placing {
-                // Ticked at first, as the Browser's move captured.
-                d.extra.entry("capture").or_insert(json!(true));
-                let capture = ("Capture All Positions", "capture");
-                let options: &[(&str, &str)] = if pasted { &[capture] } else { &[("Create Copy", "copy"), capture] };
-                extra_options(ui, "move_options", &mut d.extra, options);
-                if !revertible.is_empty() && ui_kit::button(ui, tr("Revert Position"), ui_kit::Button::Normal).clicked() {
-                    let _ = app.run("component.revert_position", json!({ "occurrences": revertible }));
+                if !pasted {
+                    extra_options(ui, "move_options", &mut d.extra, &[("Create Copy", "copy")]);
                 }
             } else {
                 // Keep Axes With Body takes along axes that run through the moved bodies (a

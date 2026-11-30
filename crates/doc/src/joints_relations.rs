@@ -41,7 +41,12 @@ pub fn relation_values(doc: &Document, st: &ModelState, j: &Joint) -> Option<Vec
         out.iter().all(|v| v.is_finite()).then_some(out)
     };
     let cost = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
-    let bounds = vec![(f64::NEG_INFINITY, f64::INFINITY); n];
+    let mut bounds = vec![(f64::NEG_INFINITY, f64::INFINITY); n];
+    if j.kind == super::JointKind::LimitAngle
+        && let Some(bound) = bounds.get_mut(4)
+    {
+        *bound = j.limits.get(4).copied().flatten().unwrap_or((0.0, std::f64::consts::PI));
+    }
     let mut best: Option<(f64, Vec<f64>)> = None;
     let tried = angles.len().min(3);
     for k in 0..TURNS.len().pow(tried as u32).min(MAX_STARTS) {
@@ -53,6 +58,9 @@ pub fn relation_values(doc: &Document, st: &ModelState, j: &Joint) -> Option<Vec
             }
             code /= TURNS.len();
         }
+        for (v, (lo, hi)) in q.iter_mut().zip(&bounds) {
+            *v = v.clamp(*lo, *hi);
+        }
         // Tolerance 0: as near as it gets; `q` keeps the best values reached.
         least_squares(&mut gaps, &mut q, &bounds, 0.0);
         let Some(c) = gaps(&q).map(|r| cost(&r)) else { continue };
@@ -63,6 +71,9 @@ pub fn relation_values(doc: &Document, st: &ModelState, j: &Joint) -> Option<Vec
     // Angles within a half turn of 0.
     best.map(|(_, mut q)| {
         for i in &angles {
+            if j.kind == super::JointKind::LimitAngle && *i == 4 {
+                continue;
+            }
             if let Some(v) = q.get_mut(*i) {
                 *v = (*v + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
             }
@@ -98,6 +109,7 @@ mod tests {
             base_values: None,
             base_exprs: Vec::new(),
             constraint: None,
+            advanced: None,
             dynamics: Vec::new(),
         }
     }

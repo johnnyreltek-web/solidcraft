@@ -299,6 +299,7 @@ fn joint_face_measurements_are_shared_across_motion_samples_and_snap_kinds() {
         base_values: None,
         base_exprs: Vec::new(),
         constraint: None,
+        advanced: None,
         dynamics: Vec::new(),
     });
     // One body supplies both old nearest-face snaps and persistent named-face snaps.

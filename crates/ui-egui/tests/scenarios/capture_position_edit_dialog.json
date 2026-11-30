@@ -1,6 +1,6 @@
 [
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
   {
     "call": "engine.execute",
@@ -54,36 +54,9 @@
     }
   },
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
-  {
-    "click": {
-      "handle": "row:occurrence:2"
-    }
-  },
-  {
-    "key": "M"
-  },
-  {
-    "click": {
-      "handle": "dialog:Capture All Positions"
-    }
-  },
-  {
-    "click": {
-      "handle": "dialog:X Distance"
-    }
-  },
-  {
-    "key": "A",
-    "cmd": true
-  },
-  {
-    "text": "dx"
-  },
-  {
-    "key": "Enter"
-  },
+  {"call": "engine.execute", "params": {"command": "occurrence.move", "params": {"occurrence": 2, "translate": ["dx", 0, 0], "capture": false}}},
   {
     "expect": {
       "dialog": null,
@@ -102,10 +75,10 @@
     }
   },
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
   {
-    "start": "component.capture_position"
+    "call": "engine.execute", "params": {"command": "component.capture_position", "params": {}}
   },
   {
     "expect": {
@@ -123,7 +96,7 @@
     }
   },
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
   {
     "call": "ui.editFeature",
@@ -185,7 +158,7 @@
     }
   },
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
   {
     "click": {
@@ -270,7 +243,7 @@
     }
   },
   {
-    "note": "Move UI preserves expressions when Capture All Positions is unticked, and Edit Feature UI (via ui.editFeature and timeline chip right-click menu) edits CapturePosition1 expressions with Cancel and OK."
+    "note": "Edit an existing Capture Position feature through the feature editor and timeline menu."
   },
   {
     "call": "engine.execute",

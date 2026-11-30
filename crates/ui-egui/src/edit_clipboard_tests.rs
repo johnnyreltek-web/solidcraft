@@ -469,7 +469,7 @@ fn contribution_linked_paste_uses_the_pointer_and_a_numeric_move() {
     assert!(h.app.dialog.is_none());
     let moved = solidcraft_engine::doc::apply_point(&h.app.session.occurrence_placement(&path).unwrap().world, Vec3::ZERO);
     assert!((moved.x - initial.x - 12.).abs() < 1e-5, "numeric move must retain the pasted occurrence: {initial:?} -> {moved:?}");
-    assert!(h.app.session.pending_moves.is_empty(), "Capture All Positions is ticked at first");
+    assert!(h.app.session.pending_moves.is_empty(), "placement is saved directly");
     assert_eq!(h.app.cam, camera, "numeric editing does not move the camera");
     for _ in 0..3 {
         if h.app.session.doc.links.is_empty() {

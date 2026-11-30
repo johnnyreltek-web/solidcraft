@@ -353,6 +353,39 @@ fn end_by_pick(nf: &NamedFace, own: &RoundFace, raw_pick: Vec3) -> (f64, f64) {
     }
 }
 
+/// Two cylindrical end walls must belong to one body and share two parallel planar
+/// connecting walls. Merely selecting two holes does not define a straight slot.
+pub(super) fn check_straight_slot(doc: &Document, st: &ModelState, component: u64, a: &FacePick, b: &FacePick) -> Result<()> {
+    let (a, b) = (between_face(doc, st, component, a)?, between_face(doc, st, component, b)?);
+    let invalid = || DocError::Invalid("select the two cylindrical end faces of one straight slot".into());
+    if !std::ptr::eq(a.body, b.body) || a.face == b.face {
+        return Err(invalid());
+    }
+    let Some(solidcraft_kernel::FaceSurface::Cylinder { axis, .. }) = solidcraft_kernel::face_surface(&a.body.body, a.face) else {
+        return Err(invalid());
+    };
+    if !matches!(solidcraft_kernel::face_surface(&b.body.body, b.face), Some(solidcraft_kernel::FaceSurface::Cylinder { .. })) {
+        return Err(invalid());
+    }
+    let aa = adjacent_faces(a.body, a.face);
+    let bb = adjacent_faces(b.body, b.face);
+    let mut walls = Vec::new();
+    for (f, _) in aa {
+        if walls.iter().any(|(index, _, _)| *index == f) || !bb.iter().any(|(other, _)| *other == f) {
+            continue;
+        }
+        let Some(solidcraft_kernel::FaceSurface::Plane { point, normal }) = solidcraft_kernel::face_surface(&a.body.body, f) else { continue };
+        let dot = solidcore_ops::affine::distance_along([0.0; 3], [axis.x, axis.y, axis.z], [normal.x, normal.y, normal.z]);
+        if dot.abs() < 1e-7 {
+            walls.push((f, point, normal.vec()));
+        }
+    }
+    let [(.., pa, na), (.., pb, nb)] = walls.as_slice() else { return Err(invalid()) };
+    let xyz = |v: &Vec3| [v.x, v.y, v.z];
+    solidcore_ops::affine::plane_pair_width(xyz(pa), xyz(na), xyz(pb), xyz(nb)).map_err(|_| invalid())?;
+    Ok(())
+}
+
 /// A round joint origin worked out: its cylinder, and the centre and outward axis of the end
 /// it takes (the component's coordinates).
 pub(super) struct Round {

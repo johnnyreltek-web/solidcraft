@@ -760,7 +760,7 @@ pub(crate) fn side_pick(app: &SolveApp, o: &JointOrigin) -> Option<Sel> {
         Snap::Point { .. } | Snap::Frame { .. } => return Some(Sel::Occurrence { path: origin_placement(s, o)? }),
         // A between-faces reference is two faces, which no one pick stands for; the dialog
         // keeps the constraint's own saved reference (its origins, as an edit loads them).
-        Snap::BetweenFaces { .. } => return None,
+        Snap::BetweenFaces { .. } | Snap::Slot { .. } => return None,
     };
     placed_geometry_pick(s, o, pick, face, edge)
 }
@@ -768,6 +768,12 @@ pub(crate) fn side_pick(app: &SolveApp, o: &JointOrigin) -> Option<Sel> {
 /// Each face of a saved between-faces origin, as a separate pick in Constrain or Edit Joint.
 pub(crate) fn between_face_picks(app: &SolveApp, o: &JointOrigin) -> Option<[Option<Sel>; 2]> {
     let Snap::BetweenFaces { a, b, .. } = &o.snap else { return None };
+    Some([a, b].map(|f| placed_geometry_pick(&app.session, o, f.pick, Some(&f.face), None)))
+}
+
+/// Each cylindrical end of a saved straight-slot reference.
+pub(crate) fn slot_face_picks(app: &SolveApp, o: &JointOrigin) -> Option<[Option<Sel>; 2]> {
+    let Snap::Slot { a, b } = &o.snap else { return None };
     Some([a, b].map(|f| placed_geometry_pick(&app.session, o, f.pick, Some(&f.face), None)))
 }
 
@@ -3456,14 +3462,16 @@ pub fn drive_stop(reply: &Value) -> Option<String> {
 /// Snap glyphs under the cursor and at the picked origins; the overlap of an interference.
 pub fn overlay(app: &SolveApp, painter: &egui::Painter, proj: &Proj, d: &mut Dialog) {
     let aligning = alignment_side(&d.kind, d.active).is_some();
-    let center = matches!(&d.kind, Kind::Assembly(Asm::Constrain(f)) if f.center);
+    let center = matches!(&d.kind, Kind::Assembly(Asm::Constrain(f)) if f.center || f.family != 0);
     let between_origin = matches!(&d.kind, Kind::Assembly(Asm::JointOrigin { between_faces: true, .. }));
     let joint_between = match &d.kind {
         Kind::Assembly(Asm::Joint(f)) => f.between_faces,
         _ => [false, false],
     };
     let planar_pair = center || between_origin || joint_between.iter().any(|b| *b);
-    let accepting = d.inputs.get(d.active).is_some_and(|i| i.accept == SNAPS || planar_pair && i.accept == PLANAR_FACES) || aligning;
+    let accepting =
+        d.inputs.get(d.active).is_some_and(|i| i.accept == SNAPS || planar_pair && matches!(i.accept, PLANAR_FACES | crate::selection::FACES))
+            || aligning;
     let under = app.viewport.hover.as_ref().and_then(|h| d.candidate(&app.session, h)).filter(|_| accepting);
     let center_frame = under
         .as_ref()
@@ -3543,7 +3551,7 @@ pub fn overlay(app: &SolveApp, painter: &egui::Painter, proj: &Proj, d: &mut Dia
         .inputs
         .iter()
         .enumerate()
-        .filter(|(_, i)| i.accept == SNAPS || planar_pair && i.accept == PLANAR_FACES)
+        .filter(|(_, i)| i.accept == SNAPS || planar_pair && matches!(i.accept, PLANAR_FACES | crate::selection::FACES))
         .filter_map(|(n, i)| {
             let color = if between_origin || n < side_0_end { t.accent } else { t.warning };
             i.items.first().and_then(|x| snap_in(app, i, x).map(|snap| (placed_snap(app, x, snap), color)))

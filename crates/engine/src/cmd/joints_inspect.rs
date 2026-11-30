@@ -81,6 +81,7 @@ fn joint_json(s: &Session, st: &ModelState, sol: &joints::Solution, j: &Joint, q
         conflicts: why(&sol.conflicts),
         expressions: (!j.exprs.is_empty()).then(|| j.exprs.clone()),
         constraint: j.constraint,
+        advanced: j.advanced.clone(),
     }
 }
 

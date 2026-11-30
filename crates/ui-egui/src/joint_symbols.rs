@@ -150,7 +150,7 @@ pub(crate) struct Symbol {
 pub(crate) fn along(kind: JointKind) -> Option<[f64; 3]> {
     match kind {
         JointKind::Slider | JointKind::Cylindrical | JointKind::PointOnLine => Some([0.0, 0.0, 1.0]),
-        JointKind::PinSlot => Some([1.0, 0.0, 0.0]),
+        JointKind::PinSlot | JointKind::Slot => Some([1.0, 0.0, 0.0]),
         _ => None,
     }
 }
@@ -169,7 +169,7 @@ pub(crate) fn symbol(kind: JointKind) -> Symbol {
         // A slide over a turn: it does both.
         JointKind::Cylindrical => ([slide(0.55), turn_at([0.0, -0.42], 0.5)].concat(), Vec::new()),
         // A pin in a slot.
-        JointKind::PinSlot => {
+        JointKind::PinSlot | JointKind::Slot => {
             let (c, w) = (0.55, 0.55);
             let sides = vec![vec![[-c, w], [c, w]], vec![[-c, -w], [c, -w]]];
             ([vec![arc([c, 0.0], w, -FRAC_PI_2, PI), arc([-c, 0.0], w, FRAC_PI_2, PI)], sides].concat(), vec![(centre, 0.28)])
@@ -182,7 +182,9 @@ pub(crate) fn symbol(kind: JointKind) -> Symbol {
         JointKind::Ball => (vec![arc(centre, 0.9, 0.7, TAU - 1.4)], vec![(centre, 0.45)]),
         JointKind::Parallel => (vec![vec![[-0.7, -0.75], [-0.1, 0.75]], vec![[0.1, -0.75], [0.7, 0.75]]], Vec::new()),
         JointKind::Perpendicular => (vec![vec![[-0.9, -0.7], [0.9, -0.7]], vec![[0.0, -0.7], [0.0, 0.8]]], Vec::new()),
-        JointKind::Angle => (vec![vec![[0.95, -0.7], [-0.85, -0.7], [0.45, 0.75]], arc([-0.85, -0.7], 0.95, 0.0, 0.84)], Vec::new()),
+        JointKind::Angle | JointKind::LimitAngle => {
+            (vec![vec![[0.95, -0.7], [-0.85, -0.7], [0.45, 0.75]], arc([-0.85, -0.7], 0.95, 0.0, 0.84)], Vec::new())
+        }
         JointKind::PointOnPlane => (vec![plate()], vec![(centre, POINT)]),
         JointKind::PointOnLine => (vec![vec![[-1.15, 0.0], [1.15, 0.0]]], vec![(centre, POINT)]),
         JointKind::LineOnPlane => (vec![plate(), vec![[-1.15, 0.0], [1.15, 0.0]]], Vec::new()),
@@ -270,8 +272,14 @@ pub(crate) enum Family {
 pub(crate) fn family(kind: JointKind) -> Family {
     match kind {
         JointKind::Rigid => Family::Fixed,
-        JointKind::Revolute | JointKind::Slider | JointKind::Cylindrical | JointKind::PinSlot | JointKind::Planar | JointKind::Ball => Family::Motion,
-        JointKind::Parallel | JointKind::Perpendicular | JointKind::Angle => Family::Relation,
+        JointKind::Revolute
+        | JointKind::Slider
+        | JointKind::Cylindrical
+        | JointKind::PinSlot
+        | JointKind::Slot
+        | JointKind::Planar
+        | JointKind::Ball => Family::Motion,
+        JointKind::Parallel | JointKind::Perpendicular | JointKind::Angle | JointKind::LimitAngle => Family::Relation,
         JointKind::PointOnPlane | JointKind::PointOnLine | JointKind::LineOnPlane => Family::Contact,
     }
 }

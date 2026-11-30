@@ -7890,7 +7890,8 @@ impl CaptureStepper {
                                 crate::joints::Snap::FaceCenter { .. }
                                 | crate::joints::Snap::CircleCenter { .. }
                                 | crate::joints::Snap::Edge { .. }
-                                | crate::joints::Snap::BetweenFaces { .. } => {
+                                | crate::joints::Snap::BetweenFaces { .. }
+                                | crate::joints::Snap::Slot { .. } => {
                                     note_comp(&mut joint_components, &mut any_component_dirty);
                                 }
                                 crate::joints::Snap::SketchPoint { sketch, x, .. } => {

@@ -6,7 +6,7 @@
 //! others: several constraints between one pair add up, and b keeps every motion they leave free.
 
 use serde_json::{Map, Value, json};
-use solidcraft_doc::joints::{Constraint, Fit, Joint, JointKind, JointOrigin, RefShape, Snap};
+use solidcraft_doc::joints::{AdvancedMate, Constraint, Fit, Joint, JointKind, JointOrigin, MateMode, RefShape, Snap};
 
 use super::{CommandSpec, add_joint, joint_id, new_joint, origin_param, value};
 use crate::params::{bad, bool_, str_};
@@ -25,9 +25,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&CREATE_CONTRACT)
         .output(output_schema_for::<JointAddedResult>)
         .params(
-            "type: mate|flush|distance|concentric|insert|parallel|perpendicular|angle|tangent|point_on_axis|center (a between-faces reference midway between two faces); a, b: references, as joint.create's \
+            "type: mate|flush|distance|concentric|insert|parallel|perpendicular|angle|tangent|point_on_axis|width|slot|limit_distance|limit_angle|center (a between-faces reference midway between two faces); a, b: references, as joint.create's \
          origins (a planar face or a datum plane for a plane, a round face, circle or axis for an axis, a point; b moves); offset?: the gap (mm or an expression; needed for distance); \
-         angle?: deg or an expression (needed for angle); lock_rotation?: bool (concentric only: keep its rotation, allow axial travel); flip?: turn b over; name? (default: the rule and a number, Mate1); quiet?. \
+         angle?: deg or an expression (needed for angle); mode?: centered|free|distance|percent (width/slot); position?: length from negative travel end; percent?: 0..100; min?, max?: length or angle bounds (limit mates); lock_rotation?: bool (concentric only: keep its rotation, allow axial travel); flip?: turn b over; name? (default: the rule and a number, Mate1); quiet?. \
          Kept as a joint of the kind the rule needs (mate, flush and center planar, distance planar or point on plane, concentric cylindrical, \
          insert revolute, tangent line on plane, point on axis point on line), made where the parts are, so b moves no further than the \
          rule needs → joint, name, dof, conflicts, fixed as joint.create",
@@ -40,7 +40,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "constraint: id|name (a joint made with assembly.constraint.create); type?: a rule as assembly.constraint.create takes it \
              (the references it has must fit it; the gap carries over); offset?: the gap (mm or an expression); angle?: an angle \
              rule's angle; flip?: true turns b over (from the new rule's way after a type change, else from how it faces now); \
-             lock_rotation?: bool (concentric only, omit to keep); name?; suppressed?; quiet?. Changed as joint.edit changes a joint: its values start again where its parts are \
+             mode?, position?, percent?: width/slot positioning; min?, max?: limit mate bounds; lock_rotation?: bool (concentric only, omit to keep); name?; suppressed?; quiet?. Changed as joint.edit changes a joint: its values start again where its parts are \
              → conflicts, errors, dof, fixed as joint.edit",
         ),
 ];
@@ -49,6 +49,9 @@ pub static COMMANDS: &[CommandSpec] = &[
 fn kept(c: Constraint, a: &JointOrigin, b: &JointOrigin, cmd: &str) -> Result<Fit> {
     if c == Constraint::Center && !matches!((&a.snap, &b.snap), (Snap::BetweenFaces { .. }, _) | (_, Snap::BetweenFaces { .. })) {
         return Err(bad(cmd, "center takes a between-faces reference: two faces of one part, as `faces`"));
+    }
+    if c == Constraint::Width && !matches!((&a.snap, &b.snap), (Snap::BetweenFaces { .. }, Snap::BetweenFaces { .. })) {
+        return Err(bad(cmd, "width requires two parallel faces on each part"));
     }
     c.fit(RefShape::of(&a.snap), RefShape::of(&b.snap)).ok_or_else(|| bad(cmd, format!("{} needs {}", c.name(), needs(c))))
 }
@@ -68,6 +71,10 @@ fn needs(c: Constraint) -> &'static str {
         Constraint::Parallel | Constraint::Perpendicular | Constraint::Angle => "two faces, edges or axes (a point has no direction)",
         Constraint::Tangent => "a planar face and a round face",
         Constraint::PointOnAxis => "a round face or edge (its axis) or an axis, and a point",
+        Constraint::Width => "two parallel enclosing faces and two parallel tab faces",
+        Constraint::Slot => "two cylindrical end faces of one straight slot and a pin cylinder or axis",
+        Constraint::LimitDistance => "two planar references and min/max distances",
+        Constraint::LimitAngle => "two directed references and min/max angles between 0 and 180 degrees",
         Constraint::Center => "a between-faces reference (two faces of one part, as `faces`) and a plane",
     }
 }
@@ -123,6 +130,10 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
         Some(t) => Some(Constraint::parse(t).ok_or_else(|| bad(cmd, CONSTRAINT_MESSAGE))?),
         None => None,
     };
+    if advanced(was) || c.is_some_and(advanced) {
+        return edit_advanced(s, p, j, c.unwrap_or(was));
+    }
+    reject_advanced_options(p, cmd)?;
     for (key, angle) in [("offset", false), ("angle", true)] {
         if let Some(v) = p.get(key) {
             value(s, v, angle, cmd)?;
@@ -200,6 +211,128 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
     super::edit_joint(s, &Value::Object(q), false)
 }
 
+fn advanced(c: Constraint) -> bool {
+    matches!(c, Constraint::Width | Constraint::Slot | Constraint::LimitDistance | Constraint::LimitAngle)
+}
+
+fn reject_advanced_options(p: &Value, cmd: &str) -> Result<()> {
+    if ["mode", "position", "percent", "min", "max"].iter().any(|k| p.get(*k).is_some()) {
+        return Err(bad(cmd, "positioning and limit options require a width, slot or limit mate"));
+    }
+    Ok(())
+}
+
+fn configure_advanced(s: &Session, p: &Value, j: &mut Joint, creating: bool, cmd: &str) -> Result<()> {
+    if ["offset", "angle", "lock_rotation"].iter().any(|k| p.get(*k).is_some()) {
+        return Err(bad(cmd, "advanced mates use position or min/max instead of offset, angle or lock_rotation"));
+    }
+    let c = j.constraint.ok_or_else(|| bad(cmd, "mate type"))?;
+    j.offset = 0.0;
+    j.offset_xy = [0.0; 2];
+    j.angle = 0.0;
+    j.limits.resize(j.kind.dofs().len(), None);
+    if matches!(c, Constraint::Width | Constraint::Slot) {
+        if p.get("min").is_some() || p.get("max").is_some() {
+            return Err(bad(cmd, "width and slot ranges come from their geometry"));
+        }
+        let mut options = j.advanced.clone().unwrap_or(AdvancedMate {
+            mode: if c == Constraint::Slot { MateMode::Free } else { MateMode::Centered },
+            position: "0 mm".into(),
+            percent: 50.0,
+        });
+        if let Some(v) = p.get("mode") {
+            options.mode = match v.as_str() {
+                Some("centered") => MateMode::Centered,
+                Some("free") => MateMode::Free,
+                Some("distance") => MateMode::Distance,
+                Some("percent") => MateMode::Percent,
+                _ => return Err(bad(cmd, "mode must be centered, free, distance or percent")),
+            };
+        }
+        if let Some(v) = p.get("position") {
+            let mm = value(s, v, false, cmd)?;
+            options.position = v.as_str().map(str::to_string).unwrap_or_else(|| format!("{mm} mm"));
+        }
+        if let Some(v) = p.get("percent") {
+            options.percent =
+                v.as_f64().filter(|v| v.is_finite() && (0.0..=100.0).contains(v)).ok_or_else(|| bad(cmd, "percent must be between 0 and 100"))?;
+        }
+        j.advanced = Some(options);
+        if let Some((index, range)) = solidcraft_doc::joints::advanced_range(&s.doc, &s.model.state(), j).map_err(|e| bad(cmd, e.to_string()))? {
+            *j.limits.get_mut(index).ok_or_else(|| bad(cmd, "incompatible stored mate kind"))? = Some(range);
+        }
+    } else {
+        if ["mode", "position", "percent"].iter().any(|k| p.get(*k).is_some()) {
+            return Err(bad(cmd, "limit mates use min and max"));
+        }
+        let angular = c == Constraint::LimitAngle;
+        let index = if angular { 4 } else { 2 };
+        let old = j.limits.get(index).copied().flatten();
+        let read = |key, prior: Option<f64>| -> Result<f64> {
+            match p.get(key) {
+                Some(v) => value(s, v, angular, cmd),
+                None => prior.ok_or_else(|| bad(cmd, "limit mates require min and max")),
+            }
+        };
+        let lo = read("min", old.map(|x| x.0))?;
+        let hi = read("max", old.map(|x| x.1))?;
+        if !lo.is_finite() || !hi.is_finite() || lo > hi || (angular && (lo < 0.0 || hi > std::f64::consts::PI)) {
+            return Err(bad(cmd, "limits must be finite with min <= max; angular limits must lie between 0 and 180 degrees"));
+        }
+        *j.limits.get_mut(index).ok_or_else(|| bad(cmd, "incompatible stored mate kind"))? = Some((lo, hi));
+        let old_expr = j.exprs.limits.get(index).cloned().unwrap_or_default();
+        j.exprs.set_limit(
+            index,
+            [
+                p.get("min").map(|v| super::typed(Some(v))).unwrap_or(old_expr[0].clone()),
+                p.get("max").map(|v| super::typed(Some(v))).unwrap_or(old_expr[1].clone()),
+            ],
+        );
+        if creating && angular {
+            j.flip = !bool_(p, "flip").unwrap_or(false);
+        }
+    }
+    Ok(())
+}
+
+fn edit_advanced(s: &mut Session, p: &Value, mut j: Joint, next: Constraint) -> Result<Value> {
+    let cmd = "assembly.constraint.edit";
+    if j.constraint != Some(next) {
+        return Err(bad(cmd, "recreate the mate to change between advanced mate types"));
+    }
+    let reseat = ["mode", "position", "percent", "min", "max", "flip"].iter().any(|k| p.get(*k).is_some());
+    if reseat {
+        configure_advanced(s, p, &mut j, false, cmd)?;
+    } else if ["offset", "angle", "lock_rotation"].iter().any(|k| p.get(*k).is_some()) {
+        return Err(bad(cmd, "advanced mates use position or min/max"));
+    }
+    if let Some(name) = super::edited_name(s, j.id, p, cmd)? {
+        j.name = name;
+    }
+    if bool_(p, "flip") == Some(true) {
+        j.flip = !j.flip;
+    }
+    if reseat {
+        j.values = solidcraft_doc::joints::relation_values(&s.doc, &s.model.state(), &j).ok_or_else(|| bad(cmd, "cannot resolve mate references"))?;
+        for (v, bound) in j.values.iter_mut().zip(&j.limits) {
+            if let Some((lo, hi)) = bound {
+                *v = v.clamp(*lo, *hi);
+            }
+        }
+    }
+    let id = j.id;
+    if let Some(saved) = s.doc_mut().assembly.joints.iter_mut().find(|saved| saved.id == id) {
+        *saved = j;
+    }
+    if let Some(v) = bool_(p, "suppressed") {
+        super::suppress_joints(s.doc_mut(), &[id], v);
+    }
+    let sol = super::resolve(s);
+    let mut reply = super::sol_json(&sol, p);
+    reply["joint"] = json!(id);
+    Ok(reply)
+}
+
 /// The rule's default name: `Mate1`, `Point on axis2`…, the first number no joint's name has.
 fn default_name(s: &Session, c: Constraint) -> String {
     let word = c.name().replace('_', " ");
@@ -217,6 +350,9 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     let c = str_(p, "type").and_then(Constraint::parse).ok_or_else(|| bad(cmd, CONSTRAINT_MESSAGE))?;
     if p.get("lock_rotation").is_some() && c != Constraint::Concentric {
         return Err(bad(cmd, "lock_rotation is only available for concentric mates"));
+    }
+    if !advanced(c) {
+        reject_advanced_options(p, cmd)?;
     }
     let a = origin_param(s, p.get("a"), cmd)?;
     let b = origin_param(s, p.get("b"), cmd)?;
@@ -262,6 +398,9 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`offset` must be finite"));
     }
     j.constraint = Some(c);
+    if advanced(c) {
+        configure_advanced(s, p, &mut j, true, cmd)?;
+    }
     if c == Constraint::Concentric && bool_(p, "lock_rotation") == Some(true) {
         let values = solidcraft_doc::joints::relation_values(&s.doc, &s.model.state(), &j).unwrap_or_else(|| j.values.clone());
         j.angle += values.first().copied().unwrap_or(0.0);

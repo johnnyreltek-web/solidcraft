@@ -272,6 +272,7 @@ pub fn buttons(app: &SolveApp, tab: &str, panel: &str, cmds: &[&'static CommandS
                 .iter()
                 .filter(|id| id.as_str() != "drawing.view.projected.planned" && (id.as_str() != flat_pattern || sheet_metal))
                 .filter_map(|id| solidcraft_engine::find_command(id))
+                .filter(|command| !crate::workspace::AGENT_ONLY.contains(&command.id))
                 .collect();
         }
         let mut shown: Vec<_> = cmds.iter().take(promoted).copied().collect();
@@ -284,7 +285,11 @@ pub fn buttons(app: &SolveApp, tab: &str, panel: &str, cmds: &[&'static CommandS
         return shown;
     }
     match app.toolbar_custom.panels.get(&key(tab, panel)) {
-        Some(ids) => ids.iter().filter_map(|id| solidcraft_engine::find_command(id)).collect(),
+        Some(ids) => ids
+            .iter()
+            .filter_map(|id| solidcraft_engine::find_command(id))
+            .filter(|command| !crate::workspace::AGENT_ONLY.contains(&command.id))
+            .collect(),
         None => cmds.iter().take(promoted).copied().collect(),
     }
 }

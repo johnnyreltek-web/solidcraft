@@ -48,7 +48,7 @@ impl JsonSchema for JointOriginParam {
             "description": "A joint origin, as joint.create takes a side: a joint origin's name, or an object with occurrence and face, circle, edge or point (world coordinates, or a face's name), with path?, z?, x?, end?, on?, corner?, with `faces` (two world points on one occurrence, plus optional `snap` projected onto their midplane), or with a frame {origin, z, x?}.",
             "anyOf": [
                 {"type": "string", "minLength": 1},
-                {"type": "object", "allOf": [secondary_axis_origin_schema(), between_faces_origin_schema()], "properties": {"faces": faces, "snap": snap}}
+                {"type": "object", "allOf": [secondary_axis_origin_schema(), between_faces_origin_schema()], "properties": {"faces": faces, "slot": faces.clone(), "snap": snap}}
             ]
         })
     }
@@ -432,6 +432,16 @@ pub(crate) fn faces_param(v: &Value) -> Result<Option<[Vec3; 2]>, &'static str> 
     faces_from_fields(|k| v.get(k))
 }
 
+pub(crate) fn slot_param(v: &Value) -> Result<Option<[Vec3; 2]>, &'static str> {
+    let Some(slot) = v.get("slot") else { return Ok(None) };
+    let m = v.as_object().ok_or("slot origin must be an object")?;
+    if m.keys().any(|k| !matches!(k.as_str(), "slot" | "occurrence" | "path")) {
+        return Err("slot defines its own reference; use only slot, occurrence and path");
+    }
+    let [a, b] = slot.as_array().map(Vec::as_slice).ok_or("slot needs two world points")? else { return Err("slot needs two world points") };
+    Ok(Some([params::vec3(a).ok_or("invalid slot point")?, params::vec3(b).ok_or("invalid slot point")?]))
+}
+
 fn faces_from_fields<'a>(get: impl Fn(&str) -> Option<&'a Value>) -> Result<Option<[Vec3; 2]>, &'static str> {
     let Some(faces) = get("faces") else {
         if get("snap").is_some_and(|s| !s.is_null()) {
@@ -494,6 +504,9 @@ impl JointOriginArg {
         if v.is_string() {
             return Ok(JointOriginArg(v.clone()));
         }
+        if slot_param(v)?.is_some() {
+            return Ok(JointOriginArg(v.clone()));
+        }
         if faces_param(v)?.is_some() {
             let m = v.as_object().ok_or("a joint origin must be an object")?;
             check_between_faces_origin(m)?;
@@ -549,6 +562,7 @@ impl JsonSchema for JointOriginArg {
                         "face": {"description": "The centre of a planar face, or a round end of a round face: a point on it [x, y, z], or its name.", "anyOf": [point, {"type": "string"}]},
                         "circle": {"description": "The centre of a round end: a point [x, y, z] on its wall, rim or centre, or the round face's name.", "anyOf": [point, {"type": "string"}]},
                         "faces": {"description": "Two distinct parallel planar faces of one occurrence, a world point on each. Defines the midplane, independent of their order. Do not also give another reference, x or z.", "allOf": [faces]},
+                        "slot": {"description": "Two cylindrical end-face points of one straight slot, on one occurrence.", "allOf": [faces.clone()]},
                         "snap": {"description": "With `faces`: an optional snap reference on the same occurrence whose resolved point is projected onto the midplane.", "allOf": [snap]},
                         "edge": at("A point [x, y, z] on an edge of a planar face."),
                         "point": {"description": "A point [x, y, z], or with sketch a sketch point id (e.g. \"c1.center\", \"p1\", \"origin\").", "anyOf": [point, {"type": "string", "minLength": 1}]},
@@ -752,8 +766,7 @@ impl<'de> Deserialize<'de> for CreateJointParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ConstraintTypeParam(pub Constraint);
 
-pub(crate) const CONSTRAINT_MESSAGE: &str =
-    "`type` must be mate, flush, distance, concentric, insert, parallel, perpendicular, angle, tangent, point_on_axis or center";
+pub(crate) const CONSTRAINT_MESSAGE: &str = "`type` must be mate, flush, distance, concentric, insert, parallel, perpendicular, angle, tangent, point_on_axis, center, width, slot, limit_distance or limit_angle";
 
 impl ConstraintTypeParam {
     fn read(v: &Value) -> Result<Self, String> {
@@ -767,7 +780,7 @@ impl JsonSchema for ConstraintTypeParam {
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "The rule: mate (two planes against each other), flush (two planes facing the same way), distance (a plane or a point `offset` from a plane), concentric (two round faces on one axis), insert (two round edges at one centre: only a turn is left), parallel, perpendicular, angle (two planes or axes), tangent (a cylinder resting on a plane), point_on_axis, or center (a plane aligned to the midplane of two parallel faces; at least one side needs `faces`). Case, spaces, `_` and `-` are ignored; coincident, axis and centered are also taken.",
+            "description": "The rule: mate (two planes against each other), flush (two planes facing the same way), distance (a plane or a point `offset` from a plane), concentric (two round faces on one axis), insert (two round edges at one centre: only a turn is left), parallel, perpendicular, angle (two planes or axes), tangent (a cylinder resting on a plane), point_on_axis, width (four planar faces, enclosing pair on a and tab pair on b), slot (two cylindrical end faces on a and a pin on b), limit_distance (planar signed separation min/max), limit_angle (directed normal angle min/max from 0 to 180 degrees), or center (a plane aligned to the midplane of two parallel faces; at least one side needs `faces`). Case, spaces, `_` and `-` are ignored; coincident, axis and centered are also taken.",
             "type": "string",
             "minLength": 1
         })
@@ -781,6 +794,22 @@ impl JsonSchema for ConstraintTypeParam {
 #[derive(Debug, JsonSchema)]
 #[schemars(deny_unknown_fields, transform = create_required)]
 pub struct CreateConstraintParams {
+    /// Width or slot positioning mode: centered, free, distance or percent.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Distance from the negative travel end, in millimetres or an expression.
+    #[serde(default)]
+    pub position: Option<JointValue>,
+    /// Percentage of the available travel, 0 to 100.
+    #[serde(default)]
+    pub percent: Option<f64>,
+    /// Lower travel limit (mm for distance, degrees for angle).
+    #[serde(default)]
+    pub min: Option<JointValue>,
+    /// Upper travel limit (mm for distance, degrees for angle).
+    #[serde(default)]
+    pub max: Option<JointValue>,
+
     /// The rule.
     #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ConstraintTypeParam")]
@@ -822,6 +851,11 @@ impl<'de> Deserialize<'de> for CreateConstraintParams {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let m = keys(d)?;
         Ok(CreateConstraintParams {
+            mode: text(&m, "mode")?,
+            position: given(&m, "position", JointValue::read)?,
+            percent: m.get("percent").map(|v| serde_json::from_value(v.clone()).map_err(D::Error::custom)).transpose()?,
+            min: given(&m, "min", JointValue::read)?,
+            max: given(&m, "max", JointValue::read)?,
             lock_rotation: flag(&m, "lock_rotation")?,
             kind: given(&m, "type", ConstraintTypeParam::read)?,
             a: given(&m, "a", JointOriginArg::read)?,
@@ -841,6 +875,22 @@ impl<'de> Deserialize<'de> for CreateConstraintParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct EditConstraintParams {
+    /// Width or slot positioning mode: centered, free, distance or percent.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Distance from the negative travel end, in millimetres or an expression.
+    #[serde(default)]
+    pub position: Option<JointValue>,
+    /// Percentage of the available travel, 0 to 100.
+    #[serde(default)]
+    pub percent: Option<f64>,
+    /// Lower travel limit (mm for distance, degrees for angle).
+    #[serde(default)]
+    pub min: Option<JointValue>,
+    /// Upper travel limit (mm for distance, degrees for angle).
+    #[serde(default)]
+    pub max: Option<JointValue>,
+
     /// The constraint, by id or name.
     pub constraint: IdOrName,
     /// The new rule, as assembly.constraint.create takes it. Default: the rule it has.
@@ -1213,6 +1263,8 @@ pub enum JointKindName {
     Slider,
     Cylindrical,
     PinSlot,
+    Slot,
+    LimitAngle,
     Planar,
     Ball,
     Parallel,
@@ -1261,7 +1313,7 @@ impl JsonSchema for SnapShape {
             "description": "Where a joint origin sits on its component's geometry, as saved. For between_faces, a and b each hold a pick and a persistent face name, and optional snap holds the inner snap projected onto their midplane. For sketch_point, sketch is the sketch feature id and point is the point reference string. Points and directions are [x, y, z].",
             "type": "object",
             "properties": {
-                "type": {"enum": ["frame", "face_center", "circle_center", "edge", "point", "plane", "between_faces", "axis", "sketch_point"]},
+                "type": {"enum": ["frame", "face_center", "circle_center", "edge", "point", "plane", "between_faces", "slot", "axis", "sketch_point"]},
                 "a": face_pick, "b": face_pick,
                 "snap": {"type": "object", "properties": {"type": {"enum": ["frame", "face_center", "circle_center", "edge", "point", "plane", "axis", "sketch_point"]}}, "required": ["type"]},
                 "origin": point, "pick": point, "z": point,
@@ -1386,6 +1438,10 @@ pub struct ListedJoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub constraint: Option<Constraint>,
+    /// Authored width/slot positioning options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    pub advanced: Option<solidcraft_doc::joints::AdvancedMate>,
 }
 
 /// A named joint origin.
@@ -1839,6 +1895,10 @@ pub struct InspectedJoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub constraint: Option<Constraint>,
+    /// Authored width/slot positioning options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    pub advanced: Option<solidcraft_doc::joints::AdvancedMate>,
 }
 
 /// What `joint.inspect` returns.

@@ -1088,6 +1088,7 @@ mod tests {
             base_values: None,
             base_exprs: Vec::new(),
             constraint: None,
+            advanced: None,
             dynamics: Vec::new(),
         };
         let occ = |id: u64, grounded: bool| crate::Occurrence {

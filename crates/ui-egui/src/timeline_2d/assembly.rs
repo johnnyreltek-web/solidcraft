@@ -122,6 +122,8 @@ pub fn format_joint_tooltip(joint: &VisualJoint, is_active: bool) -> String {
         JointKind::PointOnPlane => "Point On Plane",
         JointKind::PointOnLine => "Point On Line",
         JointKind::LineOnPlane => "Line On Plane",
+        JointKind::Slot => solidcraft_ui_text::tr("constrain.rule_slot"),
+        JointKind::LimitAngle => solidcraft_ui_text::tr("constrain.rule_limit_angle"),
     };
 
     let status = if joint.suppressed {

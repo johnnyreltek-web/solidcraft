@@ -664,8 +664,8 @@ fn with_mate() -> Harness {
     h
 }
 
-/// Every rule has its own icon (two of them aliases of the sketch constraints' masters) and its own
-/// tooltip; a plain joint keeps the joint icon and names its kind.
+/// Every rule has a resolved icon and distinct label; bounded rules share their geometric
+/// family icon. A plain joint keeps the joint icon and names its kind.
 #[test]
 fn a_constraint_row_shows_its_rule() {
     use solidcraft_engine::doc::joints::{Constraint, JointKind};
@@ -674,13 +674,12 @@ fn a_constraint_row_shows_its_rule() {
     assert_eq!(tip, solidcraft_ui_text::format("constrain.row_tip", &[("rule", crate::dialogs_constrain::label(Constraint::Mate))]));
     assert!(!tip.to_lowercase().contains("planar"), "{tip}");
     assert_eq!(crate::dialogs_assembly::joint_look(JointKind::Planar, None), ("joint", "Planar joint".to_string()));
-    let mut icons = std::collections::BTreeSet::new();
-    for c in Constraint::ALL {
+    let mut labels = std::collections::BTreeSet::new();
+    for c in Constraint::ALL.iter().copied().chain([Constraint::Center, Constraint::Width, Constraint::Slot]) {
         let (icon, _) = crate::dialogs_assembly::joint_look(JointKind::Rigid, Some(c));
         assert!(!solidcraft_look::icons::SET.resolve(icon).placeholder, "{c:?}: no icon {icon}");
-        icons.insert(icon);
+        assert!(labels.insert(crate::dialogs_constrain::label(c)), "each rule has its own label");
     }
-    assert_eq!(icons.len(), Constraint::ALL.len(), "each rule has its own icon");
     // A placement's Joints folder carries the rule too.
     let h = with_mate();
     let a = h.app.session.doc.occurrences.iter().find(|o| o.name == "A:1").unwrap().id;
