@@ -147,14 +147,16 @@ pub fn run(
         ..Default::default()
     };
     let transparent = options.viewport.transparent.unwrap_or(false);
-    let mut event_loop_builder: Option<Box<dyn FnOnce(&mut winit::event_loop::EventLoopBuilder<runner::UserEvent>)>> = None;
+    let event_loop_builder: Option<Box<dyn FnOnce(&mut winit::event_loop::EventLoopBuilder<runner::UserEvent>)>> = None;
     #[cfg(all(unix, not(target_os = "macos")))]
-    if x11 {
-        event_loop_builder = Some(Box::new(|b| {
+    let event_loop_builder = if x11 {
+        Some(Box::new(|b: &mut winit::event_loop::EventLoopBuilder<runner::UserEvent>| {
             use winit::platform::x11::EventLoopBuilderExtX11;
             b.with_x11();
-        }));
-    }
+        }) as Box<dyn FnOnce(&mut winit::event_loop::EventLoopBuilder<runner::UserEvent>)>)
+    } else {
+        event_loop_builder
+    };
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     let _ = x11;
     let settings = Settings::open(options.persistence_path.clone());
