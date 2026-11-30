@@ -1783,7 +1783,12 @@ impl RibbonPanels {
                 .iter()
                 .map(|b| {
                     if labels {
-                        ButtonSize { width: ribbon::button_width(painter, &b.label), min_width: BUTTON_MIN_WIDTH }
+                        // A split label reserves 16 points for its arrow, rather than the
+                        // ordinary label padding. Include that room before fitting the row.
+                        let arrow_room =
+                            if b.id.starts_with(crate::plugin_menu::RIBBON_GROUP_PREFIX) { 16.0 - ribbon::BUTTON_LABEL_PADDING } else { 0.0 };
+                        let width = (ribbon::button_width(painter, &b.label) + arrow_room).min(ribbon::BUTTON_MAX_WIDTH);
+                        ButtonSize { width, min_width: BUTTON_MIN_WIDTH }
                     } else {
                         ButtonSize { width: 40.0, min_width: 40.0 }
                     }
