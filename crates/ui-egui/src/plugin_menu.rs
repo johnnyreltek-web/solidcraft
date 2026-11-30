@@ -1119,7 +1119,13 @@ pub(crate) fn list(app: &SolveApp, dir: Option<&Path>) -> Vec<Listed> {
     listed
 }
 
-/// The menu's rows: Install plugin…, Last import report…, a separator, then each plugin's entries.
+/// Internal helpers remain registered for panel actions, forms and saved pins, but can opt out
+/// of the normal Plugins menu. Only an explicit boolean true hides an entry.
+fn entry_shows_in_menu(entry: &solidcraft_engine::plugin::Entry) -> bool {
+    entry.input_schema.get("x-solidcraft-menu-hidden").and_then(Value::as_bool) != Some(true)
+}
+
+/// The menu's rows: Install plugin…, Last import report…, a separator, then each plugin's public entries.
 pub(crate) fn rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     use crate::ui_kit::Item;
     let mut rows = vec![
@@ -1127,16 +1133,18 @@ pub(crate) fn rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
         Item::action(LAST_REPORT, app.tr("ui.plugin_menu_last_report"), "").on_if(app.import_report.is_some()),
         Item::sep(),
     ];
-    if app.plugin_menu.listed.iter().all(|plugin| plugin.entries.is_empty()) {
+    let has_menu_entries = |plugin: &Listed| plugin.entries.iter().any(entry_shows_in_menu);
+    if !app.plugin_menu.listed.iter().any(has_menu_entries) {
         rows.push(Item::action("empty", app.tr("ui.plugin_menu_empty"), "").on_if(false));
-    } else if !app.plugin_menu.listed.iter().any(|p| shown(app, p)) {
+    } else if !app.plugin_menu.listed.iter().any(|p| shown(app, p) && has_menu_entries(p)) {
         rows.push(Item::action("empty", app.tr("ui.plugin_menu_all_off"), "").on_if(false));
     }
-    for (p, plugin) in app.plugin_menu.listed.iter().enumerate().filter(|(_, p)| shown(app, p) && !p.entries.is_empty()) {
+    for (p, plugin) in app.plugin_menu.listed.iter().enumerate().filter(|(_, p)| shown(app, p) && has_menu_entries(p)) {
         let entries: Vec<Item> = plugin
             .entries
             .iter()
             .enumerate()
+            .filter(|(_, entry)| entry_shows_in_menu(entry))
             .map(|(e, entry)| {
                 let icon = if entry.input_schema.get(crate::plugin_images::KEY).is_some() { command_icon(plugin, entry) } else { "" };
                 Item::action(&format!("entry:{p}:{e}"), &format!("{}…", command_title(plugin, entry)), icon)

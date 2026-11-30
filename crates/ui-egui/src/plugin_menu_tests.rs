@@ -2572,6 +2572,58 @@ fn the_menu_lists_install_then_entries_with_a_submenu_for_several() {
 }
 
 #[test]
+fn hidden_menu_helpers_keep_entry_indices_forms_and_saved_pins() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let mut helper = entry("save-profile", "edit", json!([{"kind":"menu","name":"Add Size"}]));
+    helper.input_schema["x-solidcraft-menu-hidden"] = json!(true);
+    let library = entry("library", "read", json!([{"kind":"menu","name":"Profiles"},{"kind":"ribbon","name":"Weldments"}]));
+    app.plugin_menu.listed = vec![listed("profile-library", vec![helper, library])];
+    app.plugin_menu.loaded = true;
+    let menu = rows(&app);
+    assert_eq!(menu.len(), 4, "one public entry is flattened rather than wrapped in a submenu");
+    assert_eq!((menu[3].id.as_str(), menu[3].label.as_str()), ("entry:0:1", "Profiles…"));
+    assert!(menu[3].children.is_empty());
+    choose(&mut app, &menu[3].id);
+    assert_eq!(app.plugin_menu.dialogs.pop().unwrap().entry, "library", "filtering preserves the original entry index");
+    open_form(&mut app, "profile-library", "save-profile", &json!({})).unwrap();
+    assert_eq!(app.plugin_menu.dialogs.pop().unwrap().entry, "save-profile", "manager actions can still open hidden forms");
+    app.toolbar_custom.load(&json!({"version":4,"panels":{"DESIGN/MODEL/CREATE":["profile-library.save-profile"]}}));
+    assert!(ribbon_buttons(&app).iter().any(|button| button.id == "plugin_entry:profile-library:save-profile"));
+    assert_eq!(app.plugin_menu.listed[0].entries.len(), 2, "the command registry remains intact");
+}
+
+#[test]
+fn hidden_menu_helpers_never_leave_empty_submenus_or_mask_disabled_plugins() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let mut helper = entry("catalog", "read", json!([]));
+    helper.input_schema["x-solidcraft-menu-hidden"] = json!(true);
+    app.plugin_menu.listed = vec![listed("internal", vec![helper])];
+    let menu = rows(&app);
+    assert_eq!(menu.len(), 4);
+    assert_eq!(menu[3].label, app.tr("ui.plugin_menu_empty"));
+    assert!(!menu[3].enabled && menu[3].children.is_empty());
+    app.plugin_menu.listed.push(listed("tools", vec![entry("measure", "read", json!([]))]));
+    app.preferences.disabled_plugins.insert("tools".into());
+    let menu = rows(&app);
+    assert_eq!(menu.len(), 4);
+    assert_eq!(menu[3].label, app.tr("ui.plugin_menu_all_off"));
+}
+
+#[test]
+fn menu_visibility_is_opt_in_and_does_not_change_explicit_ribbon_groups() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    app.plugin_menu.listed = vec![grouped_gears()];
+    for value in [json!(false), json!(null), json!("true"), json!(1), json!({})] {
+        app.plugin_menu.listed[0].entries[0].input_schema["x-solidcraft-menu-hidden"] = value;
+        assert_eq!(rows(&app)[3].children.len(), 3);
+    }
+    app.plugin_menu.listed[0].entries[0].input_schema["x-solidcraft-menu-hidden"] = json!(true);
+    let menu = rows(&app);
+    assert_eq!(menu[3].children.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["entry:0:1", "entry:0:2"]);
+    assert_eq!(ribbon_group_rows(&app, "plugin_group:gears:0").len(), 2, "explicit group declarations remain authoritative");
+}
+
+#[test]
 fn importer_menu_rows_use_the_same_entry_icon_for_single_entries_and_submenus() {
     let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
     let importer = |name: &str| {

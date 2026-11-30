@@ -402,6 +402,18 @@ Sheet Metal and Weldments. Existing tab visibility and workspace rules still app
 For example, `{"kind":"menu","name":"File"}` places an entry in File;
 `{"kind":"ribbon","name":"Model"}` places it in Model.
 
+### Internal commands and menu visibility
+
+A command used by a panel or another form can set
+`"x-solidcraft-menu-hidden": true` at the top of its `input_schema` to omit its row
+from the normal **Plugins** menu. The command remains registered: programmatic
+calls, panel actions, form opening, explicit ribbon groups and saved individual
+ribbon pins keep working. This is a presentation hint, not a permission boundary.
+Only boolean `true` hides the row; omitted, false or malformed values preserve the
+existing menu. A plugin with one visible entry gets a direct row; a plugin with
+none contributes no empty submenu. Older hosts that do not support this annotation
+continue to list the command.
+
 ### Grouping ribbon buttons
 
 By default, every entry has its own button in the Model tab's **Plugins** group, including a
