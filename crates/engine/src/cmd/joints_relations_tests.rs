@@ -1251,7 +1251,7 @@ fn advanced_slot_retains_axial_slide_and_spin_with_finite_travel() {
     assert!(clean(&r), "{r}");
     assert_eq!(dof_of(&r, &s, "Follower"), Some(3));
     assert_eq!(s.doc.assembly.joints[0].limits[1], Some((-20., 20.)));
-    for travel in [-50., -12., 50.] {
+    for travel in [-50f64, -12., 50.] {
         let r = run(&mut s, "joint.drive", json!({"joint":"Slot","values":[37,travel,17]}));
         assert!(clean(&r), "{r}");
         let j = &s.doc.assembly.joints[0];

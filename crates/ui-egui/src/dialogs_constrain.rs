@@ -314,19 +314,14 @@ fn load(app: &SolveApp, f: &mut ConstrainForm, inputs: &mut Vec<SelInput>, activ
         Some(Constraint::LimitDistance) => Some(2),
         Some(Constraint::LimitAngle) => Some(4),
         _ => None,
-    } {
-        if let Some(Some((lo, hi))) = j.limits.get(index) {
-            let angle = j.constraint == Some(Constraint::LimitAngle);
-            let show = |n: f64| {
-                if angle {
-                    format!("{} deg", crate::dialogs_coupling::trim(n.to_degrees()))
-                } else {
-                    format!("{} mm", crate::dialogs_coupling::trim(n))
-                }
-            };
-            f.minimum = j.exprs.limits.get(index).and_then(|v| v[0].clone()).unwrap_or_else(|| show(*lo));
-            f.maximum = j.exprs.limits.get(index).and_then(|v| v[1].clone()).unwrap_or_else(|| show(*hi));
-        }
+    } && let Some(Some((lo, hi))) = j.limits.get(index)
+    {
+        let angle = j.constraint == Some(Constraint::LimitAngle);
+        let show = |n: f64| {
+            if angle { format!("{} deg", crate::dialogs_coupling::trim(n.to_degrees())) } else { format!("{} mm", crate::dialogs_coupling::trim(n)) }
+        };
+        f.minimum = j.exprs.limits.get(index).and_then(|v| v[0].clone()).unwrap_or_else(|| show(*lo));
+        f.maximum = j.exprs.limits.get(index).and_then(|v| v[1].clone()).unwrap_or_else(|| show(*hi));
     }
     f.lock_rotation = j.constraint == Some(Constraint::Concentric) && j.kind == joints::JointKind::Slider;
     f.center = j.constraint == Some(Constraint::Center);
