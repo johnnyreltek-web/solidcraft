@@ -2919,6 +2919,18 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
             let mut ran = Vec::new();
             for (index, (key, modifiers)) in presses.into_iter().enumerate() {
                 let chord = crate::keymap::key_name(key, modifiers);
+                // The quick menu's own shortcut toggles it, even while the shared menu
+                // controller owns the keyboard. Other menus still block global shortcuts.
+                if app.viewport.context_menu.is_some()
+                    && app.menu.target == crate::context_menu::Target::Quick
+                    && crate::quick_menu::owns_window(app)
+                    && crate::keymap::command_for(app, &chord) == Some("ui.quick_menu")
+                {
+                    crate::quick_menu::request(app);
+                    ctx.input_mut(|input| input.consume_key(modifiers, key));
+                    ran.push(index);
+                    continue;
+                }
                 // Availability comes from the contextual row, not the unrelated selection.
                 let visibility =
                     crate::keymap::commands_for(app, &chord).iter().any(|id| matches!(*id, "ui.toggle_visibility" | "browser.visibility"))

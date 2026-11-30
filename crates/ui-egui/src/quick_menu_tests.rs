@@ -94,6 +94,25 @@ fn the_key_opens_the_quick_menu_and_a_new_selection_closes_it() {
     assert!(h.app.viewport.context_menu.is_none(), "a new selection closes it");
 }
 
+/// The shortcut still toggles a popup after the shared controller takes the keyboard.
+#[test]
+fn the_quick_menu_shortcut_toggles_the_shared_popup_after_it_settles() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width":1280,"height":720}));
+    h.step(&json!({"move":[650,300]})).unwrap();
+    for _ in 0..2 {
+        h.step(&json!({"key":"S"})).unwrap();
+        h.frames(6);
+        assert!(h.app.viewport.context_menu.is_some(), "S opens a stable popup");
+        assert!(crate::ui_kit::Menu::any_open(&h.ctx), "the shared controller owns it");
+        h.step(&json!({"key":"S"})).unwrap();
+        h.frames(6);
+        assert!(h.app.viewport.context_menu.is_none(), "S closes the shared popup");
+        assert!(!crate::ui_kit::Menu::any_open(&h.ctx));
+    }
+}
+
 /// The menu closes once the pointer is [`LEAVE`] points clear of it, not before.
 #[test]
 fn the_menu_closes_when_the_pointer_moves_away() {
