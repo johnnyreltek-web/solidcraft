@@ -24,8 +24,8 @@ const SAME_MOVE: f64 = 1e-7;
 /// display refinement ([`super::base_scene_key`]: a layer keeps the refinement it began with).
 #[derive(Clone)]
 pub(crate) struct SceneWorld {
-    world: Arc<ModelState>,
-    doc: Arc<Document>,
+    pub(super) world: Arc<ModelState>,
+    pub(super) doc: Arc<Document>,
     base: u64,
 }
 
@@ -84,10 +84,14 @@ fn drawable(app: &SolveApp) -> bool {
     app.viewport.gpu.is_some() && !app.session.pending_moves.is_empty() && plain(app)
 }
 
-/// No section, analysis or isocurve is shown (their outlines, colours and curves follow the
-/// bodies' places, which a layer moves on the GPU alone).
+/// No section, analysis, isocurve or control net is shown (their outlines, colours and curves
+/// follow the bodies' places, which a layer moves on the GPU alone).
 fn plain(app: &SolveApp) -> bool {
-    app.session.analysis.is_none() && app.session.continuity.is_empty() && app.session.isocurves.is_empty() && super::section_planes(app).is_empty()
+    app.session.analysis.is_none()
+        && app.session.continuity.is_empty()
+        && app.session.isocurves.is_empty()
+        && app.session.control_nets.is_empty()
+        && super::section_planes(app).is_empty()
 }
 
 /// Whether a preview may have the renderer's one moving layer for the bodies it moves: the
@@ -245,7 +249,7 @@ pub(super) fn scenes(app: &mut SolveApp) -> Option<MovingLayer> {
         if ground {
             let shown = layer.from.world.bodies.iter().zip(layer.boxes.iter()).enumerate();
             let corners = shown
-                .filter(|(_, (b, (_, bb)))| !bb.is_empty() && app.body_visible(&b.name))
+                .filter(|(_, (b, (_, bb)))| !bb.is_empty() && app.body_drawn(&b.name))
                 .flat_map(|(i, (_, (_, bb)))| {
                     let moved = layer.moving.get(i).copied().unwrap_or(false);
                     super::box_corners(bb).map(|p| if moved { solidcraft_engine::doc::apply_point(&layer.delta, p) } else { p })
@@ -418,7 +422,7 @@ mod tests {
         let base = app.session.doc.occurrences.iter().find(|o| o.id == dragged).map(|o| o.transform).unwrap();
         app.run("occurrence.move", json!({"occurrence": dragged, "base_transform": base, "translate": [4, 0, 0], "capture": false})).unwrap();
         assert!(drawable(&app), "a plain drag is drawn as a layer");
-        let at = solidcore_record::Vec3::new(2.5, 2.5, 5.0);
+        let at = solidcraft_kernel::api::record::Vec3::new(2.5, 2.5, 5.0);
         app.session.isocurves.push(solidcraft_engine::IsoPick { body: "Stays".into(), at, count: 3 });
         assert!(!drawable(&app), "with isocurves shown the model is drawn whole");
     }

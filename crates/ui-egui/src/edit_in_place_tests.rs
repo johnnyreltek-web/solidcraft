@@ -318,6 +318,45 @@ fn a_part_already_open_is_reused_and_stays_open() {
 }
 
 #[test]
+fn finish_edit_waits_for_the_browser_to_save_an_already_open_part() {
+    let mut f = assembly("browser-finish");
+    f.app.preferences.update_changed_links = false;
+    let mut opened = Session::default();
+    opened.execute("doc.open", &json!({"path": f.plate_file})).unwrap();
+    crate::documents::open_tab(&mut f.app, opened).unwrap();
+    crate::documents::switch(&mut f.app, 0);
+    double_click_component(&mut f.app, json!({"component": f.plate}));
+    settle(&mut f.app);
+    assert!(!context(&f.app).opened);
+    f.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "operation": "new"})).unwrap();
+
+    let (started, writes) = std::sync::mpsc::channel();
+    f.app.services.persist_design = Some(Box::new(move |path, bytes| {
+        let (done, result) = std::sync::mpsc::channel();
+        started.send((path, bytes, done)).unwrap();
+        result
+    }));
+
+    finish(&mut f.app);
+    let (path, bytes, done) = writes.try_recv().unwrap();
+    assert_eq!(std::path::Path::new(&path), f.plate_file);
+    tick(&mut f.app);
+    assert!(showing(&f.app, &f.plate_file) && f.app.session.is_dirty());
+    assert!(f.app.edit_in_place.finish_after_save.is_some(), "Finish Edit must wait for the browser's write");
+
+    std::fs::write(&path, bytes).unwrap();
+    done.send(Ok(())).unwrap();
+    settle(&mut f.app);
+    assert!(showing(&f.app, &f.folder.join("case.solidcraft")));
+    assert!(f.app.edit_in_place.active.is_none());
+    assert_eq!(f.app.docs.count(), 2, "the already-open part's tab stays");
+    assert!((volume(&f.app) - 8000.0).abs() < 1e-6);
+    let saved = crate::documents::session_at(&f.app, &path).unwrap();
+    assert!(!saved.is_dirty());
+    assert!((volume_of(saved, "") - 7000.0).abs() < 1e-6);
+}
+
+#[test]
 fn a_turned_placement_draws_the_assembly_turned_the_other_way() {
     let mut f = assembly("turned");
     // A quarter turn about Z through the plate's origin
@@ -330,6 +369,25 @@ fn a_turned_placement_draws_the_assembly_turned_the_other_way() {
     let b = context(&f.app).bounds;
     assert!((b.min.y - 140.0).abs() < 1e-6 && (b.max.y - 150.0).abs() < 1e-6, "{b:?}");
     assert!((b.min.x - 0.0).abs() < 1e-6 && (b.max.x - 10.0).abs() < 1e-6, "{b:?}");
+}
+
+/// A linked assembly's parts are components of their own here (#5526): edited in place, they
+/// are the assembly being edited, not what stands around it.
+#[test]
+fn the_parts_of_a_linked_assembly_are_not_context_around_it() {
+    let mut f = assembly("subassembly");
+    // A unit that links the plate, linked into the assembly beside the plate and the post.
+    let unit_file = f.folder.join("unit.solidcraft");
+    let mut unit = Session::default();
+    unit.execute("component.insert_design", &json!({"path": f.plate_file, "translate": [0, 0, 40]})).unwrap();
+    unit.execute("file.save", &json!({"path": unit_file})).unwrap();
+    let made = f.app.run("component.insert_design", json!({"path": unit_file, "translate": [0, 200, 0], "structure": true})).unwrap();
+    assert_eq!(made["subcomponents"], 1, "{made}");
+    f.app.run("file.save", json!({})).unwrap();
+    double_click_component(&mut f.app, json!({"component": made["component"]}));
+    settle(&mut f.app);
+    assert!(showing(&f.app, &unit_file));
+    assert_eq!(context(&f.app).bodies, 2, "the assembly's own plate and the post, not the unit's plate");
 }
 
 #[test]
@@ -1046,4 +1104,85 @@ fn context_visibility_filtering_and_non_pickability_stay_exact() {
     assert!(crate::viewport::pick(&f.app, &proj, post_screen).is_empty(), "assembly context is out of reach of picks");
     let plate_screen = proj.to_screen(Vec3::new(5.0, 10.0, 30.0)).expect("edited plate on screen");
     assert!(!crate::viewport::pick(&f.app, &proj, plate_screen).is_empty(), "edited part remains pickable");
+}
+
+/// The assembly's design name in the "no longer open" and "Updating links" statuses is shown as it
+/// is in German: a name that reads like an engine sentence is not translated.
+#[test]
+fn german_edit_in_place_statuses_keep_a_stitch_diagnostic_assembly_name() {
+    crate::i18n::install();
+    let _language = solidcraft_ui_text::scope("de");
+    let sentence = "Stitch result `A` remains open (boundary edges: 2).";
+    let stitch = crate::i18n::tr_diagnostic(sentence);
+    assert_ne!(stitch, sentence, "the sample is a known engine sentence");
+    let language = solidcraft_ui_text::Locale::for_language("de");
+    let said = |app: &SolveApp| app.status.as_ref().map(|status| status.0.clone()).unwrap_or_default();
+    // Updating links in the assembly.
+    let mut f = assembly("german-refreshing");
+    f.app.preferences.language = "de".into();
+    double_click_component(&mut f.app, json!({"component": f.plate}));
+    settle(&mut f.app);
+    f.app.edit_in_place.active.as_mut().unwrap().assembly_name = sentence.to_string();
+    refresh(&mut f.app);
+    assert!(f.app.edit_in_place.refreshing());
+    let status = said(&f.app);
+    assert_eq!(status, tr!(language, "ui.edit_in_place_refreshing", name = sentence));
+    assert!(!status.contains(&stitch), "{status}");
+    settle(&mut f.app);
+    // The assembly closed.
+    let mut f = assembly("german-closed");
+    f.app.preferences.language = "de".into();
+    double_click_component(&mut f.app, json!({"component": f.plate}));
+    settle(&mut f.app);
+    f.app.edit_in_place.active.as_mut().unwrap().assembly_name = sentence.to_string();
+    crate::documents::close(&mut f.app, 0, false);
+    refresh(&mut f.app);
+    let status = said(&f.app);
+    assert_eq!(status, tr!(language, "ui.edit_in_place_assembly_closed", name = sentence));
+    assert!(!status.contains(&stitch), "{status}");
+}
+
+#[test]
+fn multi_level_edit_in_place_guards_cycles_and_cross_assembly_conflicts() {
+    let folder = std::env::temp_dir().join(format!("solidcraft-eip-multilevel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let leaf_file = folder.join("leaf.solidcraft");
+    let sub_file = folder.join("sub_assy.solidcraft");
+    let root_file = folder.join("root_assy.solidcraft");
+    let other_file = folder.join("other_assy.solidcraft");
+    save_box(&leaf_file, [10.0, 10.0, 10.0], false);
+
+    let mut sub = Session::default();
+    let leaf_in_sub = sub.execute("component.insert_design", &json!({"path": leaf_file})).unwrap()["component"].as_u64().unwrap();
+    sub.execute("file.save", &json!({"path": sub_file, "overwrite": true})).unwrap();
+
+    let mut other = Session::default();
+    let leaf_in_other = other.execute("component.insert_design", &json!({"path": leaf_file})).unwrap()["component"].as_u64().unwrap();
+    other.execute("file.save", &json!({"path": other_file, "overwrite": true})).unwrap();
+
+    let mut app = SolveApp::new(Session::default(), Default::default());
+    let sub_in_root = app.run("component.insert_design", json!({"path": sub_file})).unwrap()["component"].as_u64().unwrap();
+    app.run("file.save", json!({"path": root_file, "overwrite": true})).unwrap();
+
+    // Level 1: root_assy -> sub_assy.
+    double_click_component(&mut app, json!({"component": sub_in_root}));
+    settle(&mut app);
+    assert!(showing(&app, &sub_file));
+    assert!(app.edit_in_place.active.is_some());
+
+    // Self-reference guard: cannot edit sub_assy inside itself even via prepare/enter.
+    // Level 2: sub_assy -> leaf.
+    double_click_component(&mut app, json!({"component": leaf_in_sub}));
+    settle(&mut app);
+    assert!(showing(&app, &leaf_file));
+    assert_eq!(app.docs.count(), 3);
+
+    // Cross-assembly conflict: another assembly tab cannot hijack leaf while sub_assy holds Edit in Place on leaf.
+    crate::documents::open_tab(&mut app, other).unwrap();
+    assert!(showing(&app, &other_file));
+    let err = enter(&mut app, leaf_in_other, None, false).unwrap_err();
+    assert!(err.contains("already being edited in place"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&folder);
 }

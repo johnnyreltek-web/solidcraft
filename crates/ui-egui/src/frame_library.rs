@@ -6,10 +6,11 @@ use solidcraft_engine::doc::frame;
 use solidcraft_engine::plugin::ui::{PanelData, UiValue};
 
 use crate::SolveApp;
-use crate::dialogs::{Kind, form_row};
+use crate::dialogs::Kind;
+use crate::dialogs::tool_body::{ToolBody, render};
 use crate::dialogs_frame::Member;
 use crate::selection::SelInput;
-use crate::ui_kit::{Button, button, choice_row};
+use crate::tool_form::Field;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Category {
@@ -317,7 +318,7 @@ fn profile_choices(m: &Member, section_selected: bool) -> ProfileChoices {
     choices
 }
 
-pub(crate) fn rows(app: &SolveApp, ui: &mut egui::Ui, m: &mut Member, inputs: &mut [SelInput]) {
+pub(crate) fn rows(app: &SolveApp, host: &mut impl ToolBody, m: &mut Member, inputs: &mut [SelInput]) {
     let installed = available(app);
     if !installed && m.library.snapshot.is_none() {
         return;
@@ -361,33 +362,34 @@ pub(crate) fn rows(app: &SolveApp, ui: &mut egui::Ui, m: &mut Member, inputs: &m
         m.library.browser = Browser { category: Some(class.category), series: class.series };
     }
     let mut category = Category::ALL.iter().position(|category| Some(*category) == m.library.browser.category).unwrap_or(0);
-    choice_row(ui, "ui.frame_library.category", "frame_library_category", &mut category, &Category::ALL.map(Category::label));
+    render(host, [Field::choice("frame_library_category", "ui.frame_library.category", &mut category, &Category::ALL.map(Category::label))]);
     m.library.browser.category = Category::ALL.get(category).copied();
     if m.library.browser.category == Some(Category::Extrusion) {
         let values = [None, Some(20), Some(25), Some(30), Some(40), Some(45), Some(0)];
         let mut series = values.iter().position(|series| *series == m.library.browser.series).unwrap_or(0);
-        choice_row(
-            ui,
-            "ui.frame_library.series",
-            "frame_library_series",
-            &mut series,
-            &["ui.frame_library.all_series", "20", "25", "30", "40", "45", "ui.frame_library.other_series"],
+        render(
+            host,
+            [Field::choice(
+                "frame_library_series",
+                "ui.frame_library.series",
+                &mut series,
+                &["ui.frame_library.all_series", "20", "25", "30", "40", "45", "ui.frame_library.other_series"],
+            )],
         );
         m.library.browser.series = values.get(series).copied().flatten();
     }
     let choices = profile_choices(m, section_selected);
     let mut selected = choices.selected;
     let refs: Vec<&str> = choices.labels.iter().map(String::as_str).collect();
-    let picked = form_row(ui, "ui.frame_library.profile", |ui| crate::ui_kit::dropdown_picked(ui, "frame_library_profile", &mut selected, &refs));
+    let mut picked = false;
+    render(host, [Field::pick_choice("frame_library_profile", "ui.frame_library.profile", &mut selected, &refs, &mut picked)]);
     if picked {
         if selected == 0 {
             custom_dimensions(m, inputs);
         } else if let Some(record) = choices.records.get(selected).copied().flatten().and_then(|i| m.library.profiles.get(i)).cloned()
             && let Err(error) = choose(m, inputs, &record)
         {
-            form_row(ui, "", |ui| {
-                ui.label(error);
-            });
+            render(host, [Field::error_status("frame_library_error", &error)]);
         }
     }
     if choices.show_current && !picked {
@@ -396,16 +398,14 @@ pub(crate) fn rows(app: &SolveApp, ui: &mut egui::Ui, m: &mut Member, inputs: &m
         } else {
             current_name(&m.library).unwrap_or_else(|| solidcraft_ui_text::tr("ui.frame_library.custom"))
         };
-        form_row(ui, "ui.frame_library.current", |ui| {
-            ui.label(current);
-        });
+        render(host, [Field::value("frame_library_current", "ui.frame_library.current", current)]);
     }
     if installed {
-        form_row(ui, "", |ui| {
-            if button(ui, solidcraft_ui_text::tr("ui.frame_library.refresh"), Button::Small).clicked() {
-                m.library.refresh = true;
-            }
-        });
+        let mut refresh = false;
+        render(host, [Field::action("frame_library_refresh", "ui.frame_library.refresh", true, &mut refresh)]);
+        if refresh {
+            m.library.refresh = true;
+        }
     }
 }
 
@@ -515,7 +515,7 @@ mod tests {
             events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| rows(app, ui, m, inputs)).textures_delta.clear();
+        ctx.run_ui(input, |ui| crate::dialogs::tool_body::desktop_fields(ui, |host| rows(app, host, m, inputs))).textures_delta.clear();
     }
 
     fn pick(app: &SolveApp, ctx: &egui::Context, m: &mut Member, inputs: &mut [SelInput], row: &str, option: &str) {
