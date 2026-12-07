@@ -798,7 +798,8 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
             groups: _,
         } => {
             let profile_ok = match profile {
-                crate::frame::MemberProfile::Library { profile: _ } => true,
+                // Snapshot validation excludes all external references and expressions.
+                crate::frame::MemberProfile::Library { profile: _ } | crate::frame::MemberProfile::Snapshot { .. } => true,
                 crate::frame::MemberProfile::Sketch { sketch, profiles: _ } => own_sketch(doc, components, sketch.0, f.component),
             };
             let fit_ok = !*fit_ends
@@ -1178,4 +1179,56 @@ fn same_feature(a: &Feature, b: &Feature) -> bool {
             }
             (a, b) => a == b,
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solidcraft_kernel::api::Vec2;
+
+    #[test]
+    fn snapshot_members_reuse_only_local_paths_and_unchanged_sections() {
+        let mut section = solidcraft_sketch::Sketch::new();
+        let points: Vec<_> = [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)]
+            .into_iter()
+            .map(|(x, y)| section.add_point(Vec2::new(x, y), None).unwrap())
+            .collect();
+        for i in 0..4 {
+            section.add_line_pts(points[i], points[(i + 1) % 4], None).unwrap();
+        }
+        for point in &mut section.points {
+            point.fixed = true;
+        }
+        for curve in &mut section.curves {
+            curve.fixed = true;
+        }
+        crate::frame::validate_snapshot("Saved rectangle", &section).unwrap();
+        let mut doc = Document::new("snapshot placement proof");
+        let mut path = solidcraft_sketch::Sketch::new();
+        let a = path.add_point(Vec2::new(0.0, 0.0), None).unwrap();
+        let b = path.add_point(Vec2::new(100.0, 0.0), None).unwrap();
+        path.add_line_pts(a, b, None).unwrap();
+        let path_id = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: path }, None).unwrap();
+        let kind = serde_json::from_value(serde_json::json!({
+            "type":"frame_member", "path_sketch":path_id, "fit_ends":false,
+            "profile":{"source":"snapshot", "name":"Saved rectangle", "sketch":section}
+        }))
+        .unwrap();
+        let member = doc.add_feature(kind, None).unwrap();
+        let mut components: HashMap<_, _> = doc.features.iter().map(|f| (f.id, f.component)).collect();
+        let state = ModelState::default();
+        let feature = doc.feature(member).unwrap();
+        assert!(placement_local_feature(&doc, feature, &state, &state, &components));
+        components.insert(path_id, feature.component + 1);
+        assert!(!placement_local_feature(&doc, feature, &state, &state, &components));
+        let mut edited = doc.clone();
+        assert!(same_geometry_inputs(&doc, &edited));
+        let FeatureKind::FrameMember { profile: crate::frame::MemberProfile::Snapshot { sketch, .. }, .. } =
+            &mut edited.feature_mut(member).unwrap().kind
+        else {
+            panic!("snapshot member")
+        };
+        sketch.points[0].pos.x = -1.0;
+        assert!(!same_geometry_inputs(&doc, &edited), "editing the saved section invalidates placement reuse");
+    }
 }

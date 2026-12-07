@@ -4961,7 +4961,9 @@ pub fn keep_in_place_params(
         return Err(format!("{}: non-finite joint frame", j.name));
     }
 
-    let datums = matches!(j.a.snap, Snap::Plane { .. } | Snap::Axis { .. }) && matches!(j.b.snap, Snap::Plane { .. } | Snap::Axis { .. });
+    let datums = j.kind != JointKind::LimitAngle
+        && matches!(j.a.snap, Snap::Plane { .. } | Snap::Axis { .. })
+        && matches!(j.b.snap, Snap::Plane { .. } | Snap::Axis { .. });
     let snap_zero = |x: f64| if x.abs() < 1e-9 { 0.0 } else { x };
     let wrap_pi = |a: f64| {
         let r = (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
@@ -5036,6 +5038,11 @@ pub fn keep_in_place_params(
             let (q0, q1) = (q(0), q(1));
             (aligned_flip, [snap_zero(p.x - q1), snap_zero(p.y)], snap_zero(p.z), snap_zero(wrap_pi(theta - q0)), vec![q0, q1])
         }
+        JointKind::Slot => {
+            require_parallel("axes")?;
+            let (q0, q1, q2) = (q(0), q(1), q(2));
+            (aligned_flip, [snap_zero(p.x - q1), snap_zero(p.y)], snap_zero(p.z - q2), snap_zero(wrap_pi(theta - q0)), vec![q0, q1, q2])
+        }
         JointKind::Planar => {
             require_parallel("planes")?;
             if forbids_lateral {
@@ -5098,16 +5105,32 @@ pub fn keep_in_place_params(
             let spin = f64::atan2(r_rem[0][1], r_rem[0][0]);
             (flip, [0.0, 0.0], 0.0, j.angle, vec![snap_zero(p.x), snap_zero(p.y), snap_zero(p.z), snap_zero(wrap_pi(turn)), snap_zero(wrap_pi(spin))])
         }
-        JointKind::Angle => {
+        JointKind::Angle | JointKind::LimitAngle => {
             let flip = j.flip;
             let f_flip = flip_mat(flip);
             let s_z = if datums == flip { -1.0 } else { 1.0 };
             let tilt = snap_zero((s_z * bz.z).clamp(-1.0, 1.0).acos());
-            let turn = if tilt.sin().abs() > 1e-9 { f64::atan2(s_z * bz.x, -s_z * bz.y) } else { 0.0 };
+            // At a limit-angle pole the turn is an equivalent chart, not a different pose.
+            // Keep the current chart while recovering spin from the remaining rotation.
+            let turn = if tilt.sin().abs() > 1e-9 {
+                f64::atan2(s_z * bz.x, -s_z * bz.y)
+            } else if j.kind == JointKind::LimitAngle {
+                q(3)
+            } else {
+                0.0
+            };
             let prefix = mat_mul(&mat_mul(&rot_z(turn), &f_flip), &rot_x(tilt));
             let r_rem = mat3_transpose_mul(&prefix, &rel);
-            let spin = f64::atan2(r_rem[0][1], r_rem[0][0]);
-            (flip, [0.0, 0.0], 0.0, tilt, vec![snap_zero(p.x), snap_zero(p.y), snap_zero(p.z), snap_zero(wrap_pi(turn)), snap_zero(wrap_pi(spin))])
+            let spin = snap_zero(wrap_pi(f64::atan2(r_rem[0][1], r_rem[0][0])));
+            let mut values = vec![snap_zero(p.x), snap_zero(p.y), snap_zero(p.z), snap_zero(wrap_pi(turn))];
+            let angle = if j.kind == JointKind::LimitAngle {
+                values.push(tilt);
+                j.angle
+            } else {
+                tilt
+            };
+            values.push(spin);
+            (flip, [0.0, 0.0], 0.0, angle, values)
         }
         JointKind::PointOnPlane => {
             let flip = j.flip;
@@ -5203,6 +5226,88 @@ mod tests {
             fixed: BTreeMap::from([(0, IDENTITY)]),
             parent: BTreeMap::from([(1, (0, 1, true)), (2, (1, 2, false)), (3, (2, 3, true)), (4, (1, 4, true)), (99, (0, 5, true))]),
             order: vec![1, 2, 3, 4, 99],
+        }
+    }
+
+    /// Remating a straight-slot joint retains both independent translations and its spin;
+    /// a new axis that cannot carry that pose is refused rather than rotating the part.
+    #[test]
+    fn keep_in_place_slot_preserves_axial_motion_and_refuses_tilted_axes() {
+        let mut joint = chain(1, 0.0).joints.remove(0);
+        joint.kind = JointKind::Slot;
+        joint.a.snap = Snap::Frame { origin: Vec3::ZERO, z: Vec3::Z, x: Some(Vec3::X) };
+        joint.values = vec![0.4, 7.0, 11.0];
+        joint.limits = vec![None, Some((-20.0, 20.0)), None];
+        for flip in [false, true] {
+            joint.flip = flip;
+            let facing = if flip { IDENTITY } else { rot_x(std::f64::consts::PI) };
+            let desired = mat_mul(&shift(10.0, 5.0, 28.0), &mat_mul(&rot_z(0.7), &facing));
+            joint.b.snap = placed::frame_snap(&desired);
+            let kept = keep_in_place_params(&Document::default(), &ModelState::default(), &joint, &joint.values, false).unwrap();
+            assert_eq!(kept.values, joint.values);
+            assert_eq!(kept.offset_xy, [3.0, 5.0]);
+            assert_eq!(kept.offset, 17.0);
+            assert!((kept.angle - 0.3).abs() < 1e-12);
+            assert_eq!(kept.flip, flip);
+            joint.b.snap = placed::frame_snap(&mat_mul(&desired, &rot_x(0.2)));
+            assert!(
+                keep_in_place_params(&Document::default(), &ModelState::default(), &joint, &joint.values, false)
+                    .unwrap_err()
+                    .contains("not parallel")
+            );
+        }
+    }
+
+    /// A limit angle uses the same facing convention for explicit frames and datum planes.
+    /// Recover all six coordinates, including either pole, then enforce the angular bounds.
+    #[test]
+    fn keep_in_place_limit_angle_preserves_frames_datums_and_poles_within_limits() {
+        for datum in [false, true] {
+            for flip in [false, true] {
+                for tilt in [0.0, 0.6, std::f64::consts::PI] {
+                    let mut joint = chain(1, 0.0).joints.remove(0);
+                    joint.kind = JointKind::LimitAngle;
+                    joint.flip = flip;
+                    joint.limits = vec![None, None, None, None, Some((0.0, std::f64::consts::PI)), None];
+                    let reference = if datum {
+                        Snap::Plane { plane: Box::new(PlaneRef::Origin { name: "XY".into() }), pick: None, x: None }
+                    } else {
+                        Snap::Frame { origin: Vec3::ZERO, z: Vec3::Z, x: Some(Vec3::X) }
+                    };
+                    joint.a = JointOrigin::new(0, reference.clone());
+                    joint.b = JointOrigin::new(1, reference);
+                    joint.values = vec![13.0, -7.0, 21.0, 0.4, tilt, -0.8];
+                    let facing = if flip { IDENTITY } else { rot_x(std::f64::consts::PI) };
+                    let rotation = mat_mul(&mat_mul(&mat_mul(&rot_z(0.4), &facing), &rot_x(tilt)), &rot_z(-0.8));
+                    let desired = mat_mul(&shift(13.0, -7.0, 21.0), &rotation);
+                    let mut doc = Document::new("Remate");
+                    let component = doc.add_component(Some("Part"), 0).unwrap();
+                    let occurrence = doc.occurrence_of(component).unwrap().id;
+                    doc.occurrences.iter_mut().find(|o| o.id == occurrence).unwrap().transform = desired;
+                    joint.b.occurrence = occurrence;
+                    if datum {
+                        joint.b.snap = Snap::Plane {
+                            plane: Box::new(PlaneRef::Datum { datum: DatumRef { path: vec![occurrence], item: DatumItem::XY } }),
+                            pick: None,
+                            x: None,
+                        };
+                    }
+                    let kept = keep_in_place_params(&doc, &ModelState::default(), &joint, &joint.values, true).unwrap();
+                    assert_eq!(kept.flip, flip);
+                    assert_eq!(kept.offset_xy, [0.0, 0.0]);
+                    assert_eq!(kept.offset, 0.0);
+                    assert_eq!(kept.values.len(), 6);
+                    assert!((kept.values[4] - tilt).abs() < 1e-8, "datum={datum}, flip={flip}, tilt={tilt}");
+                    if tilt == 0.6 {
+                        joint.limits[4] = Some((0.0, 0.3));
+                        assert!(
+                            keep_in_place_params(&doc, &ModelState::default(), &joint, &joint.values, true)
+                                .unwrap_err()
+                                .contains("cannot hold the parts in place")
+                        );
+                    }
+                }
+            }
         }
     }
 

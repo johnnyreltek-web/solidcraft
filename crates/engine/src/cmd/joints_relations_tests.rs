@@ -1500,3 +1500,56 @@ fn linked_advanced_width_and_slot_keep_source_limits_options_and_updates() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// Limit angles measure the same axis angle for datums and faces. Freezing a linked datum
+/// into a frame, either on transfer or just for a solve, must not reverse that convention.
+#[test]
+fn linked_limit_angle_datums_keep_facing_when_transferred_and_expanded() {
+    use solidcraft_doc::joints::{AxisRef, Snap};
+    let dir = std::env::temp_dir().join(format!("solidcraft-linked-limit-angle-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Swing.sc");
+    let mut source = advanced_pair();
+    run(&mut source, "occurrence.move", json!({"occurrence":"Follower","axis":[1,0,0],"angle":"60 deg","origin":[0,0,0]}));
+    let result = constrain(
+        &mut source,
+        "limit_angle",
+        json!({"occurrence":"Guide","axis":"Z"}),
+        json!({"occurrence":"Follower","axis":"Z"}),
+        json!({"name":"Swing", "min":45, "max":75}),
+    );
+    assert!(clean(&result), "{result}");
+    let source_joint = source.doc.assembly.joints[0].clone();
+    assert!(matches!((&source_joint.a.snap, &source_joint.b.snap), (Snap::Axis { .. }, Snap::Axis { .. })));
+    let points = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+    let expected = points.map(|p| place(&source, "Follower", p));
+    run(&mut source, "file.save", json!({"path":path}));
+    let mut host = Session::default();
+    run(&mut host, "component.insert_design", json!({"path":path,"structure":true,"flexible":true}));
+    let carried = &host.doc.assembly.joints[0];
+    assert_eq!(carried.flip, source_joint.flip, "transfer must retain the limit angle's facing");
+    assert_eq!(carried.limits, source_joint.limits);
+    assert!(matches!((&carried.a.snap, &carried.b.snap), (Snap::Frame { .. }, Snap::Frame { .. })));
+    let result = run(&mut host, "joint.solve", json!({}));
+    assert!(clean(&result), "{result}");
+    for (point, want) in points.into_iter().zip(expected) {
+        assert!(near(place(&host, "Follower", point), want, 1e-5), "linked placement changed");
+    }
+    // The same source references on the kept occurrences exercise the temporary expansion
+    // path too. These axes are component-local Z, identical to the source's datum references.
+    let mut doc = (*host.doc).clone();
+    let joint = &mut doc.assembly.joints[0];
+    for side in [&mut joint.a, &mut joint.b] {
+        side.snap = Snap::Axis { axis: Box::new(AxisRef::origin("Z")), pick: None, x: None };
+    }
+    let mut expanded = Session::new(doc);
+    expanded.refresh();
+    let result = run(&mut expanded, "joint.solve", json!({}));
+    assert!(clean(&result), "{result}");
+    for (point, want) in points.into_iter().zip(expected) {
+        assert!(near(place(&expanded, "Follower", point), want, 1e-5), "datum expansion changed placement");
+    }
+    assert_eq!(expanded.doc.assembly.joints[0].flip, source_joint.flip, "authored facing stays unchanged");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -324,7 +324,7 @@ pub fn tilt_of(axis: Vec3, normal: Vec3, px: Vec3, py: Vec3) -> Result<(f64, Til
 }
 
 /// Whether a profile is symmetric about its x (`TiltAxis::X`) or y axis, so a cut sloping either
-/// way about it fits the same plate. A sketch profile is taken as neither.
+/// way about it fits the same plate. Sketch and saved profiles have no proven symmetry.
 pub fn symmetric_about(profile: &frame::MemberProfile, axis: TiltAxis) -> bool {
     match profile {
         frame::MemberProfile::Library { profile } => match profile.kind.as_str() {
@@ -332,7 +332,7 @@ pub fn symmetric_about(profile: &frame::MemberProfile, axis: TiltAxis) -> bool {
             "channel" => axis == TiltAxis::X,
             _ => false,
         },
-        frame::MemberProfile::Sketch { .. } => false,
+        frame::MemberProfile::Sketch { .. } | frame::MemberProfile::Snapshot { .. } => false,
     }
 }
 
@@ -344,10 +344,12 @@ fn cut_label(tilt: f64) -> String {
 /// Why an end of variant `got` doesn't fit a type made for `want`; None: it fits. Profiles
 /// compare by their resolved sizes, cuts within 0.05°, and the slope only when `want` has one.
 pub fn misfit(want: &Variant, got: &Variant) -> Option<String> {
-    use frame::MemberProfile::{Library, Sketch};
+    use frame::MemberProfile::{Library, Sketch, Snapshot};
     let resolve = |p: &frame::ProfileSpec| p.resolve(|_, e, kind| crate::eval::val(&std::collections::BTreeMap::new(), e, kind)).map(|p| p.filled());
     match (&want.profile, &got.profile) {
         (Sketch { .. }, _) | (_, Sketch { .. }) => return Some("not supported yet: sketch profiles".into()),
+        // Arbitrary saved sections need geometry-based matching before connector types can be reused.
+        (Snapshot { .. }, _) | (_, Snapshot { .. }) => return Some("not supported yet: saved profile snapshots".into()),
         (Library { profile: w }, Library { profile: g }) => match (resolve(w), resolve(g)) {
             (Ok(w), Ok(g)) if w == g => {}
             (Ok(w), Ok(g)) => return Some(format!("this end's profile is {}; the type's is {}", g.description(), w.description())),
@@ -1237,6 +1239,31 @@ mod tests {
         let sketch = crate::frame::MemberProfile::Sketch { sketch: crate::SketchId(1), profiles: crate::document::all_profiles() };
         let why = misfit(&variant(sketch.clone(), 0.0), &variant(sketch, 0.0)).unwrap();
         assert!(why.contains("not supported yet: sketch profiles"), "{why}");
+    }
+
+    #[test]
+    fn saved_profiles_do_not_claim_connector_symmetry_or_type_compatibility() {
+        let mut sketch = solidcraft_sketch::Sketch::new();
+        let points: Vec<_> =
+            [(0.0, 0.0), (20.0, 0.0), (20.0, 10.0), (0.0, 10.0)].into_iter().map(|(x, y)| sketch.add_point(Vec2::new(x, y), None).unwrap()).collect();
+        for i in 0..4 {
+            sketch.add_line_pts(points[i], points[(i + 1) % 4], None).unwrap();
+        }
+        for point in &mut sketch.points {
+            point.fixed = true;
+        }
+        for curve in &mut sketch.curves {
+            curve.fixed = true;
+        }
+        frame::validate_snapshot("Saved rectangle", &sketch).unwrap();
+        let profile = frame::MemberProfile::Snapshot { name: "Saved rectangle".into(), sketch: Box::new(sketch) };
+        assert!(!symmetric_about(&profile, TiltAxis::X));
+        assert!(!symmetric_about(&profile, TiltAxis::Y));
+        let saved = variant(profile, 0.0);
+        let builtin = variant(i_beam("200"), 0.0);
+        for (want, got) in [(&saved, &saved), (&saved, &builtin), (&builtin, &saved)] {
+            assert_eq!(misfit(want, got).as_deref(), Some("not supported yet: saved profile snapshots"));
+        }
     }
 
     #[test]

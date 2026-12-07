@@ -227,7 +227,8 @@ impl SourceTree {
                 (Some(a), Some(b)) => {
                     // A side read as a frame is no datum plane or axis any more, which is what
                     // `flip` counts from: it turns with that, so the joint does what it did.
-                    let flip = j.flip != solidcraft_doc::joints::both_datums(&j.a.snap, &j.b.snap);
+                    let flip = j.flip
+                        != (j.kind != solidcraft_doc::joints::JointKind::LimitAngle && solidcraft_doc::joints::both_datums(&j.a.snap, &j.b.snap));
                     // What Capture Position saved in the linked design is that design's: here
                     // a joint has none until this design captures its own.
                     let mut carried = Joint { a, b, flip, exprs: Default::default(), captured: None, ..(*j).clone() };

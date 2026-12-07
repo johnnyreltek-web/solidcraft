@@ -983,7 +983,7 @@ pub(crate) fn expand(doc: &Document, st: &ModelState) -> Option<Expanded> {
         let before = both_datums(&j.a.snap, &j.b.snap);
         *(if second { &mut j.b } else { &mut j.a }) = side;
         // A frame is no datum: the joint keeps what it does (`both_datums`).
-        if before != both_datums(&j.a.snap, &j.b.snap) {
+        if j.kind != super::JointKind::LimitAngle && before != both_datums(&j.a.snap, &j.b.snap) {
             j.flip = !j.flip;
         }
     }
