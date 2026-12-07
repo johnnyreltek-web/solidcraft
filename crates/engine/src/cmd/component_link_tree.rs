@@ -230,7 +230,24 @@ impl SourceTree {
                     let flip = j.flip != solidcraft_doc::joints::both_datums(&j.a.snap, &j.b.snap);
                     // What Capture Position saved in the linked design is that design's: here
                     // a joint has none until this design captures its own.
-                    self.joints.push(Joint { a, b, flip, exprs: Default::default(), captured: None, ..(*j).clone() });
+                    let mut carried = Joint { a, b, flip, exprs: Default::default(), captured: None, ..(*j).clone() };
+                    // Width and slot travel belongs to the source's exact geometry and
+                    // parameters. Freeze those numbers before their references become frames,
+                    // retaining the authored options; Update Links refreshes both together.
+                    match solidcraft_doc::joints::advanced_range(doc, st, j) {
+                        Ok(Some((index, range))) => {
+                            carried.limits.resize(carried.kind.dofs().len(), None);
+                            if let Some(limit) = carried.limits.get_mut(index) {
+                                *limit = Some(range);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            self.notes.push(format!("joint {} is not carried: {error}", j.name));
+                            continue;
+                        }
+                    }
+                    self.joints.push(carried);
                 }
                 _ => left += 1,
             }

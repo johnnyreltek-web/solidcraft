@@ -960,8 +960,26 @@ pub(crate) fn expand(doc: &Document, st: &ModelState) -> Option<Expanded> {
     // A datum joint is taken up after the others (`build`): by what the design's joints are,
     // not by the frames they are solved as.
     let has_datum = joints.iter().filter(|j| !j.suppressed).take(MAX_JOINTS).any(|j| datum(&j.a.snap) || datum(&j.b.snap));
+    let mut ranges_read = HashSet::new();
     for (at, second, side) in rewrites {
         let Some(j) = assembly.joints.get_mut(at) else { continue };
+        // The authored joint still has geometry; the solver's frame copy does not. Resolve
+        // its travel once before replacing either side, leaving all authored options intact.
+        if ranges_read.insert(at)
+            && let Some(original) = joints.get(at)
+        {
+            match super::advanced_range(doc, st, original) {
+                Ok(Some((index, range))) => {
+                    j.limits.resize(j.kind.dofs().len(), None);
+                    if let Some(limit) = j.limits.get_mut(index) {
+                        *limit = Some(range);
+                    }
+                    j.advanced = None;
+                }
+                Ok(None) => {}
+                Err(error) => refused.push((at, error.to_string())),
+            }
+        }
         let before = both_datums(&j.a.snap, &j.b.snap);
         *(if second { &mut j.b } else { &mut j.a }) = side;
         // A frame is no datum: the joint keeps what it does (`both_datums`).

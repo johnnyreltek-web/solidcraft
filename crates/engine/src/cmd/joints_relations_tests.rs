@@ -1435,3 +1435,68 @@ fn advanced_limit_expressions_survive_cold_open_and_refuse_invalid_angle_domain(
     run(&mut back, "assembly.constraint.edit", json!({"constraint":"Swing","suppressed":true}));
     assert!(back.doc.assembly.joints[0].suppressed);
 }
+
+/// A flexible linked copy keeps source parameters and travel, even when the host uses the
+/// same parameter name. Both kinds cross the new frame-only subassembly solve path.
+#[test]
+fn linked_advanced_width_and_slot_keep_source_limits_options_and_updates() {
+    for (kind, index, half_span) in [("width", 2, 15.0), ("slot", 1, 20.0)] {
+        let dir = std::env::temp_dir().join(format!("solidcraft-linked-advanced-{}-{kind}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source_path = dir.join("Source.sc");
+        let host_path = dir.join("Host.sc");
+        let mut source = if kind == "width" { advanced_pair() } else { advanced_slot() };
+        run(&mut source, "parameters.add", json!({"name":"Position", "expression":"12 mm"}));
+        let (a, b) = if kind == "width" {
+            (json!({"occurrence":"Guide","faces":[[0,10,5],[40,10,5]]}), json!({"occurrence":"Follower","faces":[[80,10,5],[90,10,5]]}))
+        } else {
+            (json!({"occurrence":"Guide","slot":[[-25,0,5],[25,0,5]]}), json!({"occurrence":"Follower","face":[84,0,10]}))
+        };
+        let result = constrain(&mut source, kind, a, b, json!({"name":"Travel", "mode":"distance", "position":"Position"}));
+        assert!(clean(&result), "{result}");
+        run(&mut source, "file.save", json!({"path":source_path}));
+        let authored = source.doc.assembly.joints[0].clone();
+        assert_eq!(authored.limits[index], Some((12.0 - half_span, 12.0 - half_span)));
+
+        let mut host = Session::default();
+        run(&mut host, "parameters.add", json!({"name":"Position", "expression":"999 mm"}));
+        run(&mut host, "component.insert_design", json!({"path":source_path, "structure":true, "flexible":true}));
+        assert_eq!(host.doc.assembly.joints.len(), 1);
+        let carried = host.doc.assembly.joints[0].clone();
+        assert_eq!(carried.advanced, authored.advanced, "keep the source options for inspection");
+        assert_eq!(carried.limits, authored.limits);
+        assert!(matches!(carried.a.snap, solidcraft_doc::joints::Snap::Frame { .. }));
+        let solve = solidcraft_doc::joints::solve(&host.doc, &host.model.state());
+        assert!(solve.errors.is_empty() && solve.conflicts.is_empty(), "{kind}: {:?} {:?}", solve.errors, solve.conflicts);
+        let before = host.doc.to_json();
+        let why = host.execute("assembly.constraint.edit", &json!({"constraint":carried.id, "mode":"free"})).unwrap_err().to_string();
+        assert!(why.contains("linked subassembly"), "{why}");
+        assert_eq!(host.doc.to_json(), before, "linked source definitions cannot be changed here");
+        run(&mut host, "file.save", json!({"path":host_path}));
+        let mut host = Session::default();
+        run(&mut host, "doc.open", json!({"path":host_path}));
+        assert_eq!(host.doc.assembly.joints[0].advanced, authored.advanced);
+        assert_eq!(host.doc.assembly.joints[0].limits, authored.limits);
+        let solve = solidcraft_doc::joints::solve(&host.doc, &host.model.state());
+        assert!(solve.errors.is_empty() && solve.conflicts.is_empty(), "{kind}: {:?} {:?}", solve.errors, solve.conflicts);
+
+        run(&mut source, "parameters.change", json!({"name":"Position", "expression":"18 mm"}));
+        run(&mut source, "file.save", json!({"path":source_path}));
+        run(&mut host, "component.update_links", json!({}));
+        assert_eq!(host.doc.assembly.joints[0].limits[index], Some((18.0 - half_span, 18.0 - half_span)));
+        assert_eq!(host.doc.assembly.joints[0].advanced, authored.advanced);
+        assert_eq!(source.doc.assembly.joints[0].a, authored.a, "the source retains its exact references");
+
+        run(&mut source, "assembly.constraint.edit", json!({"constraint":"Travel", "mode":"free"}));
+        run(&mut source, "file.save", json!({"path":source_path}));
+        run(&mut host, "component.update_links", json!({}));
+        let mut values = vec![0.0; host.doc.assembly.joints[0].kind.dofs().len()];
+        values[index] = 999.0;
+        let result = run(&mut host, "joint.drive", json!({"joint":carried.id, "values":values}));
+        assert!(clean(&result), "{result}");
+        assert_eq!(host.doc.assembly.joints[0].limits[index], Some((-half_span, half_span)));
+        assert_eq!(host.doc.assembly.joints[0].values[index], half_span);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

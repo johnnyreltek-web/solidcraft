@@ -2087,6 +2087,30 @@ pub fn width_span(doc: &Document, st: &ModelState, o: &JointOrigin) -> Result<f6
 /// Invalid or vanished geometry is an error rather than retaining stale travel limits.
 pub fn advanced_range(doc: &Document, st: &ModelState, j: &Joint) -> Result<Option<(usize, (f64, f64))>> {
     let Some(options) = &j.advanced else { return Ok(None) };
+    // A flexible occurrence carries its source's joint as frames and resolved limits. Keep
+    // the authored options for inspection, but never resolve its source's geometry or
+    // parameter names in the host design. Only the link's explicit joint record grants this.
+    if matches!((&j.a.snap, &j.b.snap), (Snap::Frame { .. }, Snap::Frame { .. }))
+        && doc
+            .links
+            .values()
+            .filter_map(|link| link.tree.as_ref())
+            .any(|tree| tree.flexible.values().any(|joints| joints.values().any(|id| *id == j.id)))
+    {
+        let index = match j.constraint {
+            Some(Constraint::Width) => 2,
+            Some(Constraint::Slot) => 1,
+            _ => return Err(DocError::Invalid("positioning options require a width or slot mate".into())),
+        };
+        let range = j
+            .limits
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi && lo.abs() < MAX_EXPR_VALUE && hi.abs() < MAX_EXPR_VALUE)
+            .ok_or_else(|| DocError::Invalid("linked width or slot mate has no valid resolved travel limits; update its link".into()))?;
+        return Ok(Some((index, range)));
+    }
     let (index, span) = match j.constraint {
         Some(Constraint::Width) => {
             let span = width_span(doc, st, &j.a)? - width_span(doc, st, &j.b)?;
