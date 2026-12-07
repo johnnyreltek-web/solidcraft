@@ -11096,7 +11096,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                     && widgets.drag.is_none_or(|w| w.id == resp.id)
                     && !crate::canvas::owns_pointer(app, &proj, at)
                     && crate::sketch3d::drawn_at(app, &proj, at).is_none()
-                    && picks_with_feedback(app, &proj, at, false, Some(ui.ctx())).is_some_and(|hits| hits.is_empty())
+                    && picks_with_feedback(app, &proj, at, false, Some(ui.ctx()), ui.input(|input| input.modifiers.shift))
+                        .is_some_and(|hits| hits.is_empty())
                     && (!skip_picking
                         || (!crate::pattern_skip::busy(app)
                             && crate::selection::nearest_glyph(skip_markers.iter().copied(), at, crate::pattern_skip::MARKER_RADIUS + 3.0).is_none()))

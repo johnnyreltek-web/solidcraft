@@ -29,6 +29,7 @@ fn fixed_on_part(snap: &Snap) -> bool {
         | Snap::SketchPoint { .. }
         | Snap::Edge { .. }
         | Snap::FaceCenter { .. }
+        | Snap::Slot { .. }
         | Snap::CircleCenter { .. } => true,
     }
 }
