@@ -297,7 +297,7 @@ fn configure_advanced(s: &Session, p: &Value, j: &mut Joint, creating: bool, cmd
 
 fn edit_advanced(s: &mut Session, p: &Value, mut j: Joint, next: Constraint) -> Result<Value> {
     let cmd = "assembly.constraint.edit";
-    if let Some(why) = super::component_link::linked_joint_refusal(s, j.id) {
+    if let Some(why) = crate::cmd::component_link::linked_joint_refusal(s, j.id) {
         return Err(bad(cmd, why));
     }
     if j.constraint != Some(next) {
