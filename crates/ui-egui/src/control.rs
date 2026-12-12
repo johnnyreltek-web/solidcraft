@@ -1711,7 +1711,7 @@ fn ui_file(app: &mut SolveApp, q: params::File) -> Outcome {
     // A control call never meets the unit dialog an STL or OBJ file asks a person: it names
     // `units` itself, or the file is in millimetres.
     let kind = if q.insert { crate::file_load::Kind::Insert } else { crate::file_load::Kind::Open };
-    let mut request = crate::file_load::Request::new(&q.path, kind);
+    let mut request = crate::file_load::Request::interactive(&q.path, kind);
     if let Some(units) = q.units {
         request.options.insert("units".into(), units);
     }

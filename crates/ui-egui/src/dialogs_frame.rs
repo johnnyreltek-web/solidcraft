@@ -88,7 +88,7 @@ fn corner_index(corner: &CornerType) -> usize {
 }
 
 /// The up axes as `frame.member` names them, and their labels: world +Z (the default) first.
-const UP_AXES: &[(&str, &str)] = &[("Z", "Z"), ("Y", "Y"), ("X", "X"), ("-Z", "-Z"), ("-Y", "-Y"), ("-X", "-X")];
+const UP_AXES: &[(&str, &str)] = &[("Z", "Z"), ("Y", "Y"), ("X", "X"), ("-Z", "-Z"), ("-Y", "-Y"), ("-X", "-X"), ("loop", "ui.frame_follow_loop")];
 
 /// The anchor at `index` in [`ANCHORS`], whose order is `Anchor::ALL`'s.
 pub(crate) fn anchor_at(index: usize) -> Option<Anchor> {
@@ -108,6 +108,7 @@ const SAME_LOCATE: f64 = 1e-5;
 #[derive(Clone, Debug, Default)]
 pub struct Group {
     card: crate::tool_form::draft_id::DraftId,
+    pub library_browser: crate::frame_library::Browser,
     pub lines: Vec<Sel>,
     pub anchor: usize,
     /// The located profile point (`frame.member`'s `locate`), shown as Offset A and B while the
@@ -122,6 +123,7 @@ pub struct Group {
 /// The Frame Member dialog's values (the picks are its selection inputs).
 #[derive(Clone, Debug)]
 pub struct Member {
+    pub library: crate::frame_library::State,
     /// Every line of the frame sketch, now and as lines are added, not only the lines picked.
     pub all: bool,
     /// The picked curves, in pick order, make one continuous member along a tangent path.
@@ -542,6 +544,7 @@ impl Member {
         // A rectangular tube is the most common member.
         let kind = frame::profile_kinds().iter().position(|k| k.kind == "rect_tube").unwrap_or(0);
         Member {
+            library: Default::default(),
             all: false,
             continuous: false,
             kind,
@@ -628,7 +631,16 @@ impl Member {
     /// The shown group as it stands, its lines from the Lines input.
     fn shown(&self, inputs: &[SelInput], card: crate::tool_form::draft_id::DraftId) -> Group {
         let lines = crate::selection::items(inputs, 0).to_vec();
-        Group { card, lines, anchor: self.anchor, locate: self.locate, angle: self.angle.clone(), mirror: self.mirror, name: self.name.clone() }
+        Group {
+            card,
+            library_browser: self.library.browser,
+            lines,
+            anchor: self.anchor,
+            locate: self.locate,
+            angle: self.angle.clone(),
+            mirror: self.mirror,
+            name: self.name.clone(),
+        }
     }
 
     /// Every group as it stands, the shown one included (none is while `current` is past the end).
@@ -652,6 +664,7 @@ impl Member {
         self.angle = g.angle;
         self.mirror = g.mirror;
         self.name = g.name;
+        self.library.browser = g.library_browser;
         // Offset A and B are worked out again from this group's `locate` (`sync_offset`), so the
         // last group's typed offset is not applied to this one.
         self.offset = Default::default();
@@ -1387,6 +1400,7 @@ fn member_rows(app: &SolveApp, host: &mut impl ToolBody, m: &mut Member, inputs:
     if m.groups.len() == 1 {
         render(host, [Field::toggle("all_lines", "All Lines", &mut m.all)]);
     }
+    crate::frame_library::rows(app, host, m, inputs);
     let continuous_label = tr!(app, "ui.frame.continuous").to_string();
     render(host, [Field::toggle("m_continuous", &continuous_label, &mut m.continuous)]);
     let picked = !crate::selection::items(inputs, 1).is_empty();
@@ -1400,10 +1414,20 @@ fn member_rows(app: &SolveApp, host: &mut impl ToolBody, m: &mut Member, inputs:
         if !on {
             m.whole = None;
         }
+    } else if !picked && m.library.snapshot.is_some() {
+        render(
+            host,
+            [Field::value(
+                "library_section",
+                "Section",
+                m.library.snapshot.as_ref().and_then(|s| s.get("name")).and_then(Value::as_str).unwrap_or_default(),
+            )],
+        );
     } else if !picked {
         let kinds = frame::profile_kinds();
         let labels: Vec<&str> = kinds.iter().map(|k| k.label).collect();
-        render(host, [Field::choice("frame_profile", "Profile", &mut m.kind, &labels)]);
+        let label = if crate::frame_library::available(app) { "ui.frame_library.shape" } else { "Profile" };
+        render(host, [Field::choice("frame_profile", label, &mut m.kind, &labels)]);
         if let (Some(k), Some(values)) = (kinds.get(m.kind), m.dims.get_mut(m.kind)) {
             for (i, (name, v)) in k.required.iter().chain(k.optional).zip(values.iter_mut()).enumerate() {
                 let id = format!("profile:{}:{name}", k.kind);
@@ -1781,6 +1805,8 @@ fn flat_commands(app: &SolveApp, m: &Member, inputs: &[SelInput], extra: &Map<St
         if !section.is_empty() {
             p["profiles"] = json!(section.iter().map(|x| x.1).collect::<Vec<_>>());
         }
+    } else if let Some(snapshot) = &m.library.snapshot {
+        p["profile_snapshot"] = snapshot.clone();
     } else {
         let kinds = frame::profile_kinds();
         let (k, values) = kinds.get(m.kind).zip(m.dims.get(m.kind)).ok_or("choose a profile")?;
@@ -1986,6 +2012,9 @@ pub fn for_feature(app: &SolveApp, feature: &solidcraft_engine::doc::Feature) ->
         i.items = items;
     }
     match profile {
+        MemberProfile::Snapshot { name, sketch } => {
+            m.library.snapshot = Some(json!({"name":name,"sketch":sketch}));
+        }
         MemberProfile::Library { profile } => {
             let kinds = frame::profile_kinds();
             if let Some((index, k)) = kinds.iter().enumerate().find(|(_, k)| k.kind == profile.kind)
@@ -2075,6 +2104,7 @@ pub fn for_feature(app: &SolveApp, feature: &solidcraft_engine::doc::Feature) ->
                 let ids = if g.lines.is_empty() { frame::member_line_ids(&st, kind).unwrap_or_default() } else { g.lines.clone() };
                 Group {
                     card: Default::default(),
+                    library_browser: Default::default(),
                     lines: ids.into_iter().map(|id| Sel::ExternalSketchCurve { sketch: path.0, id }).collect(),
                     anchor: anchor_index(g.anchor).unwrap_or(0),
                     locate: g.locate,

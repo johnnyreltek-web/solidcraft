@@ -28,7 +28,7 @@ enum Request {
 pub(crate) struct PanelState {
     /// The material picked: its name, or empty for none.
     material: String,
-    /// Which sizes the thickness menu lists: gauges (0) or metric thicknesses (1); until picked,
+    /// Which sizes the thickness menu lists: gauges (0), metric (1) or fractional inches (2); until picked,
     /// the design's units decide.
     series: Option<usize>,
     /// The gauge picked of it (its library rule's name), or empty.
@@ -48,18 +48,24 @@ fn gauge_label(r: &PackRule) -> String {
     if label == r.rule.thickness { label } else { format!("{label}  {}", r.rule.thickness) }
 }
 
-const SERIES_KEYS: [&str; 2] = ["sheet.library.series_gauge", "sheet.library.series_metric"];
+const SERIES_KEYS: [&str; 3] = ["sheet.library.series_gauge", "sheet.library.series_metric", "sheet.library.series_fractional"];
 
-/// A row of the metric series (`1.5 mm`), not of a gauge chart.
-fn is_metric(r: &PackRule) -> bool {
-    r.gauge.ends_with(" mm")
+/// Keep nominal inch thicknesses separate from gauge charts and metric sizes.
+fn thickness_series(r: &PackRule) -> usize {
+    if r.gauge.ends_with(" mm") {
+        1
+    } else if r.gauge.ends_with(" in") {
+        2
+    } else {
+        0
+    }
 }
 
 /// The built-in pack is immutable. Keep references grouped by material and series so an
 /// open rule manager does not rescan or copy the pack each frame.
 struct MaterialSeries {
     name: &'static str,
-    gauges: [Vec<&'static PackRule>; 2],
+    gauges: [Vec<&'static PackRule>; SERIES_KEYS.len()],
 }
 
 fn materials() -> &'static [MaterialSeries] {
@@ -68,9 +74,9 @@ fn materials() -> &'static [MaterialSeries] {
         library::standard_materials()
             .into_iter()
             .map(|name| {
-                let mut gauges = [Vec::new(), Vec::new()];
+                let mut gauges = std::array::from_fn(|_| Vec::new());
                 for rule in library::standard_gauges(name) {
-                    gauges[usize::from(is_metric(rule))].push(rule);
+                    gauges[thickness_series(rule)].push(rule);
                 }
                 MaterialSeries { name, gauges }
             })

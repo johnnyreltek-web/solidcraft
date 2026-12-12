@@ -337,6 +337,8 @@ fn the_visibility_reply_type_matches_the_design_s() {
     let v = solidcraft_doc::Visibility {
         hidden_bodies: vec!["A".into()],
         hidden_occurrences: vec![vec![1, 2]],
+        // The local transparent-pick override is not exposed by the typed browser reply.
+        transparent_occurrences: Vec::new(),
         hidden_origin: vec!["X".into()],
         hidden_sketches: vec![4],
         shown_sketches: vec![5],

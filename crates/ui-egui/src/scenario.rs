@@ -217,8 +217,11 @@ impl Drop for Harness {
 
 /// A new app as the harness runs one, at its start and after a restart: test-owned like the import
 /// cache, so no frame reads the developer's own My Library folder. Boxed, as the harness holds it.
-fn new_app() -> Box<SolveApp> {
-    let mut app = Box::new(SolveApp::new(Session::default(), Services::default()));
+fn new_app(dir: &std::path::Path) -> Box<SolveApp> {
+    let mut session = Session::default();
+    session.plugin_state.plugins_dir = Some(dir.join("plugins"));
+    session.plugin_state.user.user_settings_dir = Some(dir.join("plugin-settings"));
+    let mut app = Box::new(SolveApp::new(session, Services::default()));
     app.preferences.my_library_folder.clear();
     app
 }
@@ -228,8 +231,9 @@ impl Harness {
         // Test-owned reuse store: never the developer's per-user data folder.
         solidcraft_engine::use_import_cache_dir(std::env::temp_dir().join(format!("solidcraft-scenario-imports-{}", std::process::id())));
         solidcraft_ui_text::pin_system_language();
+        let dir = scratch_dir();
         let mut h = Harness {
-            app: new_app(),
+            app: new_app(&dir),
             ctx: {
                 let ctx = egui::Context::default();
                 crate::fonts::setup_bundled_fonts(&ctx);
@@ -241,7 +245,7 @@ impl Harness {
             repaint_delay: std::time::Duration::MAX,
             shapes: Vec::new(),
             last_raw_events: Vec::new(),
-            dir: scratch_dir(),
+            dir,
             next_file: Rc::new(RefCell::new(None)),
             queue: None,
             time: 0.0,
@@ -864,7 +868,7 @@ impl Harness {
                         self.frames(1);
                     }
                 }
-                let mut old = std::mem::replace(&mut self.app, new_app());
+                let mut old = std::mem::replace(&mut self.app, new_app(&self.dir));
                 if how == "close" {
                     crate::recovery_ui::close(&mut old);
                     // The desktop saves its settings on close and loads them on the next start.

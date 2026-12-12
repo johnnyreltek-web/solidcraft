@@ -1012,6 +1012,12 @@ fn visibility(s: &mut Session, p: &Value) -> Result<Value> {
     if contents && p.get("tree_folders").is_none() {
         return Err(bad(cmd, "`contents` goes with `tree_folders` of groups, Bodies folders or Sketches folders"));
     }
+    if p.get("transparent").is_some()
+        && (p.get("paths").is_none()
+            || ["items", "folder", "joints", "tree_folders", "features", "path", "isolate", "unisolate"].iter().any(|key| p.get(*key).is_some()))
+    {
+        return Err(bad(cmd, "transparency requires occurrence paths as its only target"));
+    }
     if bool_(p, "unisolate").unwrap_or(false) {
         return unisolate(s, p, visible);
     }
@@ -1075,6 +1081,23 @@ fn visibility(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(cmd, "give `paths`, `items`, `folder`, `features` or `joints`, not several"));
         }
         let paths = placement_paths(s, value, cmd)?;
+        if let Some(transparent) = bool_(p, "transparent") {
+            let overrides = &mut s.visibility.transparent_occurrences;
+            for path in &paths {
+                if transparent {
+                    if !overrides.contains(path) {
+                        overrides.push(path.clone());
+                    }
+                } else {
+                    overrides.retain(|existing| existing != path);
+                }
+            }
+            let visibility = VisibilityState::from(&s.visibility);
+            return reply(
+                cmd,
+                BrowserVisibilityResult { visible, changed: Some(paths.len()), isolated: None, visibility, param_warnings: Vec::new() },
+            );
+        }
         if bool_(p, "isolate").unwrap_or(false) {
             if !visible {
                 return Err(bad(cmd, "isolate requires visible:true"));

@@ -838,6 +838,7 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
                     None => modified_or_created_bodies_owned_by(doc, components, before, after, f.component, true),
                 }
         }
+        FeatureKind::SheetBendMarkers { body, .. } => no_attachments(f) && body_owned_by(doc, components, before, &body.0, f.component),
         FeatureKind::SheetPerforate { diameter: _, pitch: _, margin: _, pattern: _, body, sketch, profiles: _, cut: _ } => {
             no_attachments(f)
                 && sketch.is_none_or(|sk| own_sketch(doc, components, sk.0, f.component))
@@ -921,7 +922,7 @@ pub(super) fn placement_local_feature(doc: &Document, f: &Feature, before: &Mode
             turns: _,
         } => {
             let profile_ok = match profile {
-                crate::frame::MemberProfile::Library { profile: _ } => true,
+                crate::frame::MemberProfile::Library { .. } | crate::frame::MemberProfile::Snapshot { .. } => true,
                 crate::frame::MemberProfile::Sketch { sketch, profiles: _ } => own_sketch(doc, components, sketch.0, f.component),
             };
             let fit_ok = !*fit_ends || before.bodies.iter().all(|b| b.frame_member_line.is_none() || owned(doc, components, b, f.component));

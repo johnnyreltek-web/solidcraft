@@ -1097,6 +1097,7 @@ pub const SECTIONS: &[Section] = &[
             "sheet.fold",
             "sheet.tab",
             "sheet.perforate",
+            "sheet.bend_markers",
             "sheet.hardware",
             "sheet.jog",
             "sheet.convert",
@@ -2935,8 +2936,8 @@ mod tests {
         assert!(rows.iter().all(|i| i.shortcut == "current"), "all existing tabs stay on by default");
         h.step(&json!({"click":{"handle":"ribbon:add_tab"}})).unwrap();
         assert!(h.app.viewport.context_menu.is_none(), "a second click closes the menu");
-        h.step(&json!({"key":"S"})).unwrap();
-        assert!(h.app.ui.palette_open, "the plus leaves single-key shortcuts available");
+        h.step(&json!({"key":"S","shift":true})).unwrap();
+        assert!(h.app.ui.palette_open, "the plus leaves command shortcuts available");
         h.step(&json!({"key":"Escape"})).unwrap();
         h.step(&json!({"click":{"handle":"ribbon:add_tab"}})).unwrap();
         h.call("ui.menuPick", json!({"item":"Sheet Metal"}));
@@ -3024,6 +3025,7 @@ mod tests {
         assert_eq!(h.app.ui.tab, "SHEET METAL");
         let specs = solidcraft_engine_app::command_specs();
         let (create, _) = layout("SHEET METAL", "CREATE", &specs).unwrap();
+        assert!(create.iter().any(|c| c.id == "sheet.bend_markers"));
         assert!(create.iter().any(|c| c.id == "sheet.convert"), "Convert to Sheet Metal is in the Sheet Metal tab's Create panel");
         for id in ["sheet.flange", "parameters.change", "config.table"] {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the fresh Sheet Metal tab");
@@ -3064,7 +3066,7 @@ mod tests {
             assert_eq!(h.app.ui.tab, tab, "{id}");
             h.step(&json!({"key":"Escape"})).unwrap();
         }
-        h.step(&json!({"key":"S"})).unwrap();
+        h.step(&json!({"key":"S","shift":true})).unwrap();
         h.step(&json!({"text":"Change Parameters"})).unwrap();
         h.step(&json!({"key":"Enter"})).unwrap();
         assert_eq!(h.app.ui.tab, "MANAGE");

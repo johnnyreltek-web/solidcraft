@@ -23,6 +23,9 @@ impl<'a> DesktopToolBody<'a> {
 }
 
 impl ToolBody for DesktopToolBody<'_> {
+    fn hole_type(&mut self, kind: &mut usize) {
+        crate::dialogs_hole::type_grid(self.ui, kind);
+    }
     fn picks(&mut self, picks: Picks<'_>) {
         let range = picks.roles();
         let show = |ui: &mut egui::Ui| input_rows_range(picks.dialog, ui, picks.session, self.names, range);
@@ -224,6 +227,9 @@ pub(in crate::dialogs) fn advance_form_focus(d: &Dialog, ui: &mut egui::Ui, allo
 
 #[cfg(test)]
 impl ToolBody for egui::Ui {
+    fn hole_type(&mut self, kind: &mut usize) {
+        crate::dialogs_hole::type_grid(self, kind);
+    }
     fn picks(&mut self, picks: Picks<'_>) {
         desktop_fields(self, |host| host.picks(picks));
     }

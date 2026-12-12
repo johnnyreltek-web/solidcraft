@@ -116,6 +116,8 @@ pub struct Request {
     pub(crate) param_check: Option<(solidcraft_engine::schema::ParamCheck, Vec<String>)>,
     /// The localized status line once the file is in, in place of the usual one.
     pub note: Option<String>,
+    /// Open placement after an interactive linked-design or STEP insertion.
+    place_after_insert: bool,
     /// Which operation it is ([`crate::operations::serial`]).
     pub serial: u64,
     /// The tab whose design it works on (an insert, an export, Update Links), set when it is
@@ -178,6 +180,7 @@ impl Request {
             pcb: false,
             param_check: None,
             note: None,
+            place_after_insert: false,
             serial: crate::operations::serial(),
             tab: None,
             tries: 0,
@@ -210,9 +213,44 @@ impl Request {
         request.sheet_batch = Some(Arc::new(SheetBatch { drawing, format, files, stamp, lines }));
         request
     }
+
+    pub(crate) fn interactive(path: &str, kind: Kind) -> Self {
+        let mut request = Self::new(path, kind);
+        request.place_after_insert = request.kind == Kind::InsertDesign
+            || (request.kind == Kind::Insert && solidcraft_engine::io::formats::import_for_path(path).is_some_and(|format| format.id == "step"));
+        request
+    }
+
     /// It adds what it reads to the active design.
     fn insert(&self) -> bool {
         matches!(self.kind, Kind::Insert | Kind::InsertDesign)
+    }
+
+    fn prepare_insert_placement(enabled: bool, session: &mut Session, result: &Value) -> Result<(), LoadFailure> {
+        if enabled
+            && let Some(occurrence) = result.get("occurrence").and_then(Value::as_u64)
+            && session.doc.occurrences.iter().any(|entry| entry.id == occurrence && entry.grounded)
+        {
+            // Release the first imported component in the computed insertion so placement
+            // can move it and Undo still reverts the import.
+            let undo_count = session.undo.len();
+            session.execute("occurrence.ground", &json!({"occurrence": occurrence, "grounded": false}))?;
+            session.undo.truncate(undo_count);
+        }
+        Ok(())
+    }
+
+    fn open_insert_placement(&self, app: &mut SolveApp, result: &Value) {
+        if !self.place_after_insert || app.dialog.is_some() {
+            return;
+        }
+        let Some(occurrence) = result.get("occurrence").and_then(Value::as_u64) else { return };
+        let mut path = app.session.active_occurrence_path.clone().unwrap_or_default();
+        path.push(occurrence);
+        if app.session.occurrence_placement(&path).is_err() {
+            path = crate::dialogs_move::first_path(app, occurrence);
+        }
+        crate::dialogs_move::open_on_occurrence(app, path, true);
     }
     /// It reads files the active design already names, and changes that design in place.
     fn reads_again(&self) -> bool {
@@ -836,7 +874,7 @@ pub fn begin(app: &mut SolveApp, path: &str, insert: bool) {
     if crate::import_options::ask(app, path, insert) {
         return;
     }
-    let mut request = Request::new(path, if insert { Kind::Insert } else { Kind::Open });
+    let mut request = Request::interactive(path, if insert { Kind::Insert } else { Kind::Open });
     if !insert && app.preferences.verify_opened_designs && solidcraft_engine::io::is_design_path(path) {
         request.options.insert("verify".into(), json!(true));
         request.auto_verify = true;
@@ -1000,6 +1038,9 @@ pub fn begin_request(app: &mut SolveApp, mut request: Request) -> Result<(), Str
                     }
                     if let Some(note) = &request.note {
                         app.set_localized_status(note.clone(), false);
+                    }
+                    if let Ok(result) = &r {
+                        request.open_insert_placement(app, result);
                     }
                 }
                 r
@@ -1330,6 +1371,7 @@ pub fn control(app: &mut SolveApp, req: crate::control::ControlRequest) -> Optio
         pcb: false,
         param_check,
         note: None,
+        place_after_insert: false,
         serial: crate::operations::serial(),
         tab,
         tries: 0,
@@ -1615,6 +1657,7 @@ fn start(app: &mut SolveApp) {
     let worker_gate = app.file_load.worker_gate.take();
     // A plugin's failure is worded on the worker, in the window's language.
     let language = app.preferences.language.clone();
+    let place_after_insert = request.place_after_insert;
     let spawned = std::thread::Builder::new().name("file-load".into()).spawn(move || {
         let _language = solidcraft_ui_text::scope(&language);
         #[cfg(test)]
@@ -1656,7 +1699,11 @@ fn start(app: &mut SolveApp) {
                 if let Some(batch) = sheet_batch {
                     compute_sheet_batch(scratch, &batch, scope, &worker_progress)
                 } else {
-                    compute(scratch, command, &params, scope, thumbnail, export, choose_configuration, &worker_phase, &worker_progress)
+                    let mut made = compute(scratch, command, &params, scope, thumbnail, export, choose_configuration, &worker_phase, &worker_progress)?;
+                    if made.configurations.is_none() {
+                        Request::prepare_insert_placement(place_after_insert, &mut made.session, &made.result)?;
+                    }
+                    Ok(made)
                 }
             })
         }))
@@ -1825,7 +1872,11 @@ fn step_staged(running: &mut Running) {
         if staged.warmed < world.bodies.len() {
             return;
         }
-        let (Some(session), Some(result)) = (staged.session.take(), staged.ran.take()) else { return };
+        let (Some(mut session), Some(result)) = (staged.session.take(), staged.ran.take()) else { return };
+        if let Err(error) = Request::prepare_insert_placement(running.request.place_after_insert, &mut session, &result) {
+            send(staged, Err(error));
+            return;
+        }
         let thumbnail = staged.command == "doc.open" && staged.triangles <= STAGED_THUMBNAIL_TRIANGLES;
         send(staged, Ok(Made { session, result, thumbnail, configurations: None }));
         return;
@@ -3025,6 +3076,7 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                     if !request.insert() {
                         app.say_link_open_warning(&made.result);
                     }
+                    request.open_insert_placement(app, &made.result);
                     request.answer(Ok(made.result));
                 }
                 Ok(_) => {

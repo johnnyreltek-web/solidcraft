@@ -87,6 +87,10 @@ pub trait ToolBody {
         None
     }
 
+    fn hole_type(&mut self, kind: &mut usize) {
+        self.show([Field::choice("hole_kind", "Hole Type", kind, &crate::dialogs_hole::TYPE_LABELS)]);
+    }
+
     fn separator(&mut self) {}
     fn highlighted<'a>(&mut self, _name: &str, _lit: bool, fields: impl IntoIterator<Item = Field<'a>>) -> bool {
         self.show(fields)

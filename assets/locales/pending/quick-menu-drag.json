@@ -1,0 +1,26 @@
+{
+  "en": {
+    "quick_menu.drag": "Drag a command to reorder it."
+  },
+  "ar": {
+    "quick_menu.drag": "اسحب أمرًا لتغيير ترتيبه."
+  },
+  "he": {
+    "quick_menu.drag": "גררו פקודה כדי לשנות את הסדר שלה."
+  },
+  "ja": {
+    "quick_menu.drag": "コマンドをドラッグして順序を変更します。"
+  },
+  "vi": {
+    "quick_menu.drag": "Kéo lệnh để thay đổi thứ tự."
+  },
+  "zh": {
+    "quick_menu.drag": "拖动命令以调整顺序。"
+  },
+  "de": {
+    "quick_menu.drag": "Befehl ziehen, um die Reihenfolge zu ändern."
+  },
+  "ko": {
+    "quick_menu.drag": "명령을 드래그하여 순서를 변경하세요."
+  }
+}

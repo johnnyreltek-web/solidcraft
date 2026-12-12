@@ -1083,8 +1083,18 @@ fn individually_pinned(app: &SolveApp, plugin: &Listed, entry: &solidcraft_engin
     app.toolbar_custom.panels.values().any(|ids| ids.iter().any(|id| *id == command || *id == button))
 }
 
-/// Explicit menus replace only their own entries. Without declarations, the menu's original
-/// order, labels and individual buttons are preserved. Empty on the web build.
+/// A ribbon slot names either a known tab or, for older packages, just a button label.
+fn ribbon_tab_slot(entry: &solidcraft_engine::plugin::Entry) -> bool {
+    entry.slots.iter().any(|slot| {
+        matches!(slot, solidcraft_engine::plugin::UiSlot::Ribbon { name, .. }
+            if name.trim().eq_ignore_ascii_case("Model") || crate::plugin_slots::ribbon_name(name).is_some())
+    })
+}
+
+/// Explicit menus replace only their own entries. A package that declares tab placements
+/// exposes those entries and saved individual pins in Model's Plugins group; its helper
+/// entries remain available through the Plugins menu. Older packages keep their buttons.
+/// Empty on the web build.
 pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
     if cfg!(target_arch = "wasm32") {
         return Vec::new();
@@ -1101,6 +1111,7 @@ pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
                 description: None,
             });
         }
+        let placed = plugin.entries.iter().any(ribbon_tab_slot);
         for (index, group) in plugin.ribbon_groups.iter().enumerate() {
             let icon = group.icon.as_ref().and_then(|path| plugin.images.get(path)).map_or(crate::plugin_images::GENERIC, String::as_str);
             buttons.push(RibbonButton {
@@ -1116,14 +1127,16 @@ pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
             if entry.host_ui == Some(false) {
                 continue;
             }
-            if (grouped || !entry_shows_in_model_group(entry) || !listed_in_menus(plugin, entry)) && !individually_pinned(app, plugin, entry) {
+            if (grouped || !entry_shows_in_model_group(entry) || !listed_in_menus(plugin, entry) || (placed && !ribbon_tab_slot(entry)))
+                && !individually_pinned(app, plugin, entry)
+            {
                 continue;
             }
             let title = standalone_ribbon_title(plugin, entry);
             let name = if title == plugin.name { title.clone() } else { format!("{}: {title}", plugin.name) };
             buttons.push(RibbonButton {
                 id: format!("{RIBBON_PREFIX}{}:{}", plugin.id, entry.name),
-                label: slot_label_or_name(entry, "ribbon").unwrap_or(title),
+                label: if ribbon_tab_slot(entry) { title } else { slot_label_or_name(entry, "ribbon").unwrap_or(title) },
                 name,
                 icon: command_icon(plugin, entry).to_owned(),
                 description: schema_text(entry, "description").map(str::to_owned),
@@ -1203,7 +1216,7 @@ pub(crate) fn ensure_listed(app: &mut SolveApp) {
     }
 }
 
-/// Open the dialog of the ribbon button `id` (`plugin_entry:<plugin id>:<entry name>`). Returns
+/// Activate the ribbon button `id` (`plugin_entry:<plugin id>:<entry name>`). Returns
 /// whether `id` was a plugin command's.
 pub(crate) fn choose_ribbon(app: &mut SolveApp, id: &str) -> bool {
     let Some((plugin, entry)) = id.strip_prefix(RIBBON_PREFIX).and_then(|rest| rest.split_once(':')) else { return false };
@@ -1212,7 +1225,7 @@ pub(crate) fn choose_ribbon(app: &mut SolveApp, id: &str) -> bool {
         Some((p, e))
     });
     if let Some((p, e)) = found {
-        open_entry(app, p, e);
+        activate_entry(app, p, e);
     }
     true
 }
@@ -1788,6 +1801,35 @@ pub(crate) struct Running {
     received: Option<Value>,
     /// The design copied by the worker at dispatch, retained with any deferred reply.
     source_guard: Option<solidcraft_engine::schema::plugin::FormGuard>,
+}
+
+/// A panel plugin's read command with nothing to ask can run directly from the ribbon.
+/// Ordinary reads keep their result dialog; stored forms and edits never execute here.
+pub(crate) fn activate_entry(app: &mut SolveApp, p: usize, e: usize) {
+    let Some(plugin) = app.plugin_menu.listed.get(p).cloned() else { return };
+    let Some(entry) = plugin.entries.get(e) else { return };
+    if !shown(app, &plugin) {
+        return;
+    }
+    if entry.kind == solidcraft_engine::plugin::EntryKind::Command
+        && entry.effect == solidcraft_engine::plugin::Effect::Read
+        && !entry.dialog_hook
+        && form(&entry.input_schema).is_some_and(|fields| fields.is_empty())
+        && missing_groups(app, &plugin).is_empty()
+        && app
+            .session
+            .plugin_state
+            .panels
+            .get(&plugin.id)
+            .is_some_and(|panels| panels.approval == plugin.approval && !panels.declarations.panels.is_empty())
+    {
+        let params = json!({"path":plugin.path,"approval":plugin.approval,"entry":entry.name,"params":{}});
+        if let Err(error) = run_panel(app, "plugin.run".into(), params) {
+            app.set_status(error, true);
+        }
+    } else {
+        open_entry(app, p, e);
+    }
 }
 
 /// Open the dialog of entry `e` of listed plugin `p`, as its button or menu item does. An entry

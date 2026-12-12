@@ -72,6 +72,12 @@ mirror
 hole_simple
   sketches: [3]
   remap_refs: points.sketch
+hole_slot
+  sketches: [3]
+  remap_refs: points.sketch
+hole_rectangle
+  sketches: [3]
+  remap_refs: points.sketch
 hole_drilled
   sketches: [3]
   remap_refs: points.sketch
@@ -191,6 +197,8 @@ sheet_corner_join
   remap_refs: covered, covering
   remap_bodies: body
 sheet_hem
+  remap_bodies: body
+sheet_bend_markers
   remap_bodies: body
 sheet_perforate
   sketches: [1]

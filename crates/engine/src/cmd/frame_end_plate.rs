@@ -232,7 +232,7 @@ fn fit(
         Some("this end is picked twice".into())
     } else {
         match variant {
-            None if matches!(fr.variant.profile, frame::MemberProfile::Sketch { .. }) => Some("not supported yet: sketch profiles".into()),
+            None if matches!(fr.variant.profile, frame::MemberProfile::Sketch { .. } | frame::MemberProfile::Snapshot { .. }) => Some("not supported yet: sketch profiles".into()),
             None => None,
             Some(want) => end_plate::misfit(want, &fr.variant),
         }
@@ -520,6 +520,7 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
         .unwrap_or_default();
     let profile = match &variant.profile {
         frame::MemberProfile::Library { profile } => profile.resolve(|_, e, kind| s.doc.eval(e, kind)).map_err(doc_err)?.description(),
+        frame::MemberProfile::Snapshot { name, .. } => name.clone(),
         frame::MemberProfile::Sketch { .. } => "Sketch profile".into(),
     };
     let variant_fit = variant;

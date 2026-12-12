@@ -288,6 +288,7 @@ mod extrude_new_sketch_tests;
 mod extrude_preview;
 mod file_load;
 mod file_picker;
+pub mod frame_library;
 pub(crate) mod frame_watch;
 #[cfg(test)]
 mod history_off_thread_tests;
@@ -1078,6 +1079,7 @@ pub struct SolveApp {
     pub linked_design_clipboard: Option<String>,
     /// The S box (command search at the cursor): recent and pinned commands.
     pub sbox: shortcut_box::ShortcutBox,
+    pub(crate) quick_menu: quick_menu::Config,
     /// Keyboard shortcuts the user changed.
     pub keymap: keymap::Keymap,
     /// The Help menu and the About window.
@@ -1326,7 +1328,7 @@ pub struct SolveApp {
     synthetic_primary_press: bool,
     /// The modifiers of the synthetic press in progress (a Ctrl-drag keeps Ctrl while it moves).
     pub synthetic_mods: egui::Modifiers,
-    /// A click that came in the same frame as typing before it, held for the next frame.
+    /// Input following typing or a completed mouse click, held in order for the next frame.
     held_click: Vec<egui::Event>,
     control_click: control_click::ControlClick,
     /// The platform's pointers with their source kept (mouse, pen, eraser, touch), followed from
@@ -1606,6 +1608,7 @@ impl SolveApp {
             tree,
             linked_design_clipboard: None,
             sbox: shortcut_box::ShortcutBox::default(),
+            quick_menu: quick_menu::Config::default(),
             keymap: keymap::Keymap::default(),
             help: help::HelpState::default(),
             messages: messages::Messages::default(),
@@ -2042,6 +2045,7 @@ impl SolveApp {
             "recent_opened_at": self.home.opened_at,
             "recent_forgotten": self.home.forgotten,
             "shortcut_box": self.sbox.prefs(),
+            "quick_menu": self.quick_menu.prefs(),
             "shortcuts": self.keymap.prefs(),
             "toolbar": self.toolbar_custom.prefs(),
             "settings_profiles": self.settings_profiles.prefs(),
@@ -2157,6 +2161,9 @@ impl SolveApp {
         }
         if let Some(s) = v.get("shortcut_box") {
             self.sbox.load(s);
+        }
+        if let Some(s) = v.get("quick_menu") {
+            self.quick_menu.load(s);
         }
         if let Some(s) = v.get("shortcuts") {
             self.keymap.load(s);
@@ -3205,7 +3212,7 @@ impl SolveApp {
     /// status line once it is in; `options`: how a linked design that has components comes in
     /// ([`linked_source::insert_design_options`]).
     pub(crate) fn insert_design_async(&mut self, path: &str, note: Option<String>, options: &[(&str, bool)]) {
-        let mut request = file_load::Request::new(path, file_load::Kind::InsertDesign);
+        let mut request = file_load::Request::interactive(path, file_load::Kind::InsertDesign);
         request.allow_hosts = solidcraft_engine::io::vfs::network_host(path).into_iter().collect();
         request.note = note;
         request.choose_configuration = true;
@@ -3431,6 +3438,10 @@ impl SolveApp {
         }
         if matches!(id, "form.blend.import" | "form.blend.export") {
             forms_prototype::pick_blend(self, id == "form.blend.import");
+            return;
+        }
+        if id == "ui.quick_menu" {
+            quick_menu::request(self);
             return;
         }
         if id == "ui.palette" {
@@ -6100,6 +6111,7 @@ impl SolveApp {
         self.synthetic_input(raw);
         finite_input(raw);
         self.hold_click_after_typing(raw);
+        self.hold_input_after_click(raw);
         self.held_click.extend(later);
         issue_report::hold_input(self, raw);
         self.pointers.hold_tool_tap(!self.held_click.is_empty() || raw.events.iter().any(issue_report::typing));
@@ -6136,6 +6148,25 @@ impl SolveApp {
                 self.held_pen_release = self.pen_release.take();
                 self.held_pen_line_press = self.viewport.pen_line_press.take();
             }
+        }
+    }
+
+    /// A widget reports one click per frame. Two mouse clicks queued during a busy frame
+    /// otherwise collapse into the last one; even motion after a release can move the pick
+    /// to the next target. Finish this click before feeding the input that followed it.
+    /// Pen and touch input keep their platform-specific release/gesture handling.
+    fn hold_input_after_click(&mut self, raw: &mut egui::RawInput) {
+        if self.pen_release.is_some() || raw.events.iter().any(|event| matches!(event, egui::Event::Touch { .. })) {
+            return;
+        }
+        if let Some(at) = raw
+            .events
+            .iter()
+            .position(|event| matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. }))
+        {
+            let mut later = raw.events.split_off(at + 1);
+            later.append(&mut self.held_click);
+            self.held_click = later;
         }
     }
 

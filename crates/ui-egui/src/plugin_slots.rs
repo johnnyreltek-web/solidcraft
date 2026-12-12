@@ -144,6 +144,12 @@ fn declared(plugin: &plugins::Plugin) -> Vec<Item> {
                 .filter(|l| !l.trim().is_empty())
                 .map(str::trim)
                 .or_else(|| (!entry.label.trim().is_empty()).then(|| entry.label.trim()))
+                .or_else(|| {
+                    entry.slots.iter().find_map(|slot| match slot {
+                        UiSlot::Menu { name, .. } if menu_name(name).is_none() && !name.trim().is_empty() => Some(name.trim()),
+                        _ => None,
+                    })
+                })
                 .unwrap_or(entry.name.as_str())
                 .to_owned();
             items.push(Item {
@@ -380,12 +386,13 @@ pub(crate) fn export_slots(app: &SolveApp) -> Vec<(String, String)> {
     rows
 }
 
-/// Open the same input-schema dialog as the Plugins menu, resolving the namespaced entry id.
+/// Activate a namespaced entry: input-schema dialog, or direct run for a read with no fields.
 pub(crate) fn begin(app: &mut SolveApp, command: &str) {
     if solidcraft_engine::find_command(command).is_some() {
         return;
     }
     app.plugin_menu.listed = crate::plugin_menu::list(app, app.session.plugin_state.plugins_dir().as_deref());
+    solidcraft_engine::plugin::sync_panels(&mut app.session);
     let entry = app.plugin_menu.listed.iter().enumerate().find_map(|(p, plugin)| {
         if plugin.disabled {
             return None;
@@ -393,7 +400,7 @@ pub(crate) fn begin(app: &mut SolveApp, command: &str) {
         plugin.entries.iter().position(|entry| format!("{}.{}", plugin.id, entry.name) == command).map(|e| (p, e))
     });
     if let Some((p, e)) = entry {
-        crate::plugin_menu::open_entry(app, p, e);
+        crate::plugin_menu::activate_entry(app, p, e);
     }
 }
 
@@ -541,6 +548,7 @@ mod tests {
             disabled: false,
             groups: Default::default(),
             ribbon_groups: Vec::new(),
+            panel_entries: Default::default(),
             images: Default::default(),
             swatches: Default::default(),
             updates: None,
@@ -559,7 +567,6 @@ mod tests {
             shader_settings: Default::default(),
             pictures: Vec::new(),
             declarations: Default::default(),
-            panel_entries: Default::default(),
         };
         h.app.plugin_slots.inventory = Some(Inventory { root: None, plugins: vec![plugin], skipped: vec![] });
         let rows = export_slots(&h.app);
@@ -616,6 +623,54 @@ mod tests {
         assert_eq!(items[1].slot, Slot::Menu("File"));
         assert_eq!(items[2].slot, Slot::Menu("Help"));
         assert_eq!(menu_name("Manufacturing"), None);
+    }
+
+    #[test]
+    fn ribbon_placement_uses_the_declared_display_title() {
+        let mut plugin = crate::plugins::Plugin {
+            id: "profile-library".into(),
+            name: "Profile Library".into(),
+            version: "0.2.0".into(),
+            description: String::new(),
+            path: String::new(),
+            approval: String::new(),
+            disabled: false,
+            groups: Default::default(),
+            entries: serde_json::from_value(json!([
+                {"name":"library","effect":"read","slots":[{"kind":"menu","name":"Manage Profiles"},{"kind":"ribbon","name":"Weldments"}]},
+                {"name":"save-profile","effect":"edit","slots":[{"kind":"menu","name":"Add Size"}]}
+            ]))
+            .unwrap(),
+            ribbon_groups: Vec::new(),
+            panel_entries: Default::default(),
+            images: Default::default(),
+            declarations: Default::default(),
+            swatches: Default::default(),
+            updates: None,
+            themes: Vec::new(),
+            shaders: Vec::new(),
+            tints: Vec::new(),
+            panels: Vec::new(),
+            shader_settings: Default::default(),
+            pictures: Vec::new(),
+            screen: None,
+            screen_shader: None,
+            screen_frames: false,
+        };
+        let items = declared(&plugin);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].command, "profile-library.library");
+        assert_eq!(items[0].button_label, "Manage Profiles");
+        assert_eq!(items[0].label, "Profile Library · Manage Profiles");
+        assert_eq!(items[0].slot, Slot::Ribbon("WELDMENTS"));
+        plugin.entries[0].slots = serde_json::from_value(json!([
+            {"kind":"menu","name":"File"}, {"kind":"ribbon","name":"Weldments"}
+        ]))
+        .unwrap();
+        let items = declared(&plugin);
+        assert!(items.iter().all(|item| item.label == "Profile Library · library"), "host menu destinations are not display titles");
+        plugin.entries[0].slots.clear();
+        assert!(declared(&plugin).is_empty());
     }
 
     /// A plugin folder deleted by hand takes the pictures chosen for its backgrounds with it.

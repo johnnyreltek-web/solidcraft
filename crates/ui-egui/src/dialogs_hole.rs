@@ -16,6 +16,81 @@ use solidcraft_engine::doc::expr::Kind as ValueKind;
 pub(crate) use solidcraft_ui_intent::form::HoleDimension as Dim;
 use solidcraft_ui_intent::form::HoleSection as Section;
 
+pub(crate) const TYPE_LABELS: [&str; 5] = ["ui.simple", "ui.counterbore", "ui.countersink", "ui.slot", "ui.rectangle"];
+
+/// Persistent choices use the form's own schematic style and theme colours.
+pub(crate) fn type_grid(ui: &mut egui::Ui, kind: &mut usize) {
+    use crate::ui_kit::BackingTooltipExt as _;
+    use egui::vec2;
+    let t = solidcraft_theme::Tokens::get();
+    ui.label(tr!("ui.hole_type"));
+    let gap = ui.spacing().item_spacing.x;
+    let side = (t.control_height + t.space_8).min(((ui.available_width() - 2.0 * gap) / 3.0).max(1.0));
+    for (row, labels) in TYPE_LABELS.chunks(3).enumerate() {
+        ui.horizontal(|ui| {
+            for (col, label) in labels.iter().enumerate() {
+                let index = row * 3 + col;
+                let selected = *kind == index;
+                let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
+                let name = solidcraft_ui_text::tr_by_id(label);
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, name));
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).backing_on_hover_text(name);
+                let fill = if selected {
+                    t.selected_bg
+                } else if response.hovered() {
+                    t.hover
+                } else {
+                    t.control_fill
+                };
+                let border = if selected || response.has_focus() { t.form_primary } else { t.control_border };
+                let painter = ui.painter();
+                painter.rect(rect, t.control_radius, fill, t.control_border_stroke(border), egui::StrokeKind::Inside);
+                let ink = crate::ui_kit::ink_on(&t, fill, if selected { t.form_primary } else { t.form_ink }, 3.0);
+                paint_type(painter, rect, index, ink);
+                crate::panel_runtime::register_content_focus(ui.ctx(), &response);
+                crate::scenario::publish_handle(&format!("dialog:hole_type:{}", &label[3..]), rect.center());
+                if response.clicked() {
+                    *kind = index;
+                }
+            }
+        });
+    }
+}
+
+/// Draw a profile from above or a round bore in section.
+fn paint_type(p: &egui::Painter, rect: egui::Rect, kind: usize, ink: egui::Color32) {
+    use egui::{Rect, Shape, Stroke, vec2};
+    let stroke = Stroke::new(1.5, ink);
+    let fill = ink.gamma_multiply(0.18);
+    if is_profile(kind) {
+        let profile = Rect::from_center_size(rect.center(), rect.size() * vec2(0.66, 0.36));
+        let corner = if kind == SLOT { profile.height() / 2.0 } else { 0.0 };
+        p.rect(profile, corner, fill, stroke, egui::StrokeKind::Inside);
+        return;
+    }
+    let at = |x, y| rect.center() + rect.size() * vec2(x, y);
+    let half = match kind {
+        1 => vec![(0.23, -0.27), (0.23, -0.07), (0.12, -0.07), (0.12, 0.27)],
+        2 => vec![(0.23, -0.27), (0.12, -0.04), (0.12, 0.27)],
+        _ => vec![(0.15, -0.27), (0.15, 0.27)],
+    };
+    let rim = half[0];
+    let contour: Vec<_> = half.iter().map(|&(x, y)| at(x, y)).chain(half.iter().rev().map(|&(x, y)| at(-x, y))).collect();
+    let bore = Rect::from_min_max(at(-0.12, -0.26), at(0.12, 0.27));
+    p.rect_filled(bore, 0, fill);
+    p.add(Shape::line(contour, stroke));
+    for sign in [-1.0, 1.0] {
+        p.line_segment([at(sign * rim.0, rim.1), at(sign * 0.35, rim.1)], stroke);
+    }
+}
+
+pub(crate) const SLOT: usize = 3;
+pub(crate) const RECTANGLE: usize = 4;
+
+pub(crate) fn is_profile(kind: usize) -> bool {
+    matches!(kind, SLOT | RECTANGLE)
+}
+
 /// The clearance fits, as the Hole dialog lists them: (label id, the command's `fit`).
 pub(crate) const CLEARANCE_FITS: [(&str, &str); 3] = [("ui.fit_close", "close"), ("ui.fit_normal", "normal"), ("ui.fit_loose", "loose")];
 /// The normal fit's index in [`CLEARANCE_FITS`], the default.
@@ -269,8 +344,6 @@ pub(crate) fn bore_diameter(
 pub(crate) enum Choice {
     /// Distance, To Object or All, by index.
     Extents(usize),
-    /// Simple, Counterbore or Countersink, by index.
-    Type(usize),
     /// Simple, Clearance or Tapped, by index.
     Tap(usize),
     Angled(bool),
@@ -287,13 +360,12 @@ pub(crate) fn preview_section(
 ) -> Option<Section> {
     let mut k = form.clone();
     let mut to_object = to_object;
-    let Kind::Hole { kind, opts, .. } = &mut k else { return None };
+    let Kind::Hole { opts, .. } = &mut k else { return None };
     match choice {
         Choice::Extents(e) => {
             opts.all = e == 2;
             to_object = e == 1;
         }
-        Choice::Type(t) => *kind = t,
         Choice::Tap(i) => {
             opts.clearance = i == 1;
             opts.tapped = i == 2;
@@ -306,7 +378,8 @@ pub(crate) fn preview_section(
 /// What the form's hole looks like, for its picture.
 fn section(doc: &solidcraft_engine::doc::Document, k: &Kind, to_object: bool, eval: &dyn Fn(&str, ValueKind) -> Option<f64>) -> Option<Section> {
     let Kind::Hole { diameter, depth, kind, cb_diameter, cb_depth, cs_diameter, cs_angle, opts } = k else { return None };
-    let kind = *kind;
+    let profile = is_profile(*kind);
+    let kind = if profile { 0 } else { *kind };
     let len = |e: &str| eval(e, ValueKind::Length).filter(|v| v.is_finite() && *v > 0.0);
     let angle = |e: &str, lo: f64, hi: f64, or: f64| eval(e, ValueKind::Angle).filter(|v| v.is_finite()).map_or(or, |v| (v / 2.0).clamp(lo, hi));
     let top = if kind == 2 { cs_diameter.as_str() } else { cb_diameter.as_str() };
@@ -335,9 +408,9 @@ fn section(doc: &solidcraft_engine::doc::Document, k: &Kind, to_object: bool, ev
         kind,
         through: opts.all || far != 0,
         to_object,
-        angled: opts.angled,
-        tapped: opts.tapped,
-        clearance: opts.clearance,
+        angled: !profile && opts.angled,
+        tapped: !profile && opts.tapped,
+        clearance: !profile && opts.clearance,
         thread_fraction: if opts.thread_full_depth {
             1.0
         } else if !opts.all && !to_object {
@@ -643,7 +716,6 @@ mod tests {
         };
         for options in [
             vec![Choice::Extents(0), Choice::Extents(1), Choice::Extents(2)],
-            vec![Choice::Type(0), Choice::Type(1), Choice::Type(2)],
             vec![Choice::Tap(0), Choice::Tap(1), Choice::Tap(2)],
             vec![Choice::Angled(false), Choice::Angled(true)],
         ] {

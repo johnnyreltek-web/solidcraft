@@ -13,7 +13,7 @@
 
 #[cfg(test)]
 use crate::ui_kit::LIST_W;
-use crate::ui_kit::{Container, Item, Menu, MenuAnchor, Surface};
+use crate::ui_kit::{Container, Item, Menu, MenuAnchor, MenuItem, MenuOutput, Surface};
 use egui::{Pos2, Rect};
 #[cfg(test)]
 use egui::{Vec2, pos2, vec2};
@@ -1390,6 +1390,7 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
         }
         v.push(Item::sep());
         v.push(act("ui.appearance", "Appearance", "appearance").key("A"));
+        v.extend(body_transparency_item(app, &face));
         // The bodies of everything selected, as Show/Hide and Opacity take them.
         let touched = touched_bodies(app);
         v.push(act("ui.properties", "Properties", "measure").with(json!({ "bodies": touched })));
@@ -1423,6 +1424,7 @@ fn viewport_items(app: &SolveApp) -> Vec<Item> {
         let body = sel.iter().find_map(|s| if let Sel::Edge { body, .. } = s { Some(body.clone()) } else { None }).unwrap_or_default();
         v.push(cmd(app, "solid.fillet", "Fillet"));
         v.push(cmd(app, "solid.chamfer", "Chamfer"));
+        v.extend(body_transparency_item(app, &body));
         v.push(Item::sep());
         v.push(act("ui.delete", "Delete", "delete").key("Del"));
         v.extend(viewport_visibility_items(app));
@@ -1931,6 +1933,17 @@ fn link_items(app: &SolveApp, index: usize) -> Vec<Item> {
     ]
 }
 
+fn transparency_item(app: &SolveApp, path: &[u64]) -> Item {
+    let transparent = app.session.visibility.transparent_occurrences.iter().any(|existing| existing == path);
+    act("browser.visibility", if transparent { "Make Opaque" } else { "Make Transparent" }, "appearance")
+        .with(json!({"paths": [path], "visible": true, "transparent": !transparent}))
+}
+
+fn body_transparency_item(app: &SolveApp, body: &str) -> Option<Item> {
+    let path = crate::dialogs::body_placement_path(&app.session, body)?;
+    Some(transparency_item(app, &path))
+}
+
 /// The menu of the placement at `path`: its component's menu, with the rows aimed at this
 /// placement, and "Relink Source…" for it alone when the component is placed more than once.
 fn occurrence_items(app: &SolveApp, path: &[u64]) -> Vec<Item> {
@@ -2059,6 +2072,7 @@ fn occurrence_items(app: &SolveApp, path: &[u64]) -> Vec<Item> {
             .map_or_else(|| entries.iter().position(|item| item.id == "ui.zoomTo").unwrap_or(entries.len()), |i| i + 1);
         entries.insert(at, enable);
     }
+    entries.push(transparency_item(app, path));
     // One placement of several can show another design on its own, above the row for all of them.
     if app.session.doc.links.contains_key(&placement.component)
         && app.session.doc.occurrences.iter().filter(|o| o.component == placement.component).count() > 1
@@ -2947,6 +2961,7 @@ pub fn run_item(app: &mut SolveApp, item: &Item, at: Pos2) {
         "appearance.library" if crate::render_workspace::active(app) => {
             app.start("appearance.library");
         }
+        "ui.quickMenuCustomize" => crate::quick_menu::customize(app),
         "ui.appBarEdit" => crate::app_bar_custom::run(app, &p),
         "ui.appBarCustomize" | "ui.appBarReset" => app.start(&item.id),
         "ui.repeat" => {
@@ -3826,6 +3841,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     show_rename(app, ctx);
     crate::design_properties::show_object(app, ctx);
     crate::quick_menu::watch(app, ctx);
+    crate::quick_menu::editor(app, ctx);
+    if app.menu.target == Target::Quick && !crate::quick_menu::owns_window(app) {
+        return;
+    }
     if app.viewport.context_menu.is_none() {
         return;
     }
@@ -3835,6 +3854,66 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     show_menu(app, ctx);
+}
+
+fn show_insert_design_picker(app: &mut SolveApp, ctx: &egui::Context, id: egui::Id, items: &[Item], just_opened: bool) -> MenuOutput {
+    crate::home::request_file_previews(app, ctx, items.iter().filter_map(|item| item.params.as_ref()?.get("path")?.as_str()));
+
+    let screen = ctx.content_rect();
+    let width = (screen.width() - 16.0).clamp(1.0, 520.0);
+    let room = (screen.height() - 16.0).clamp(1.0, 560.0);
+    let height = (Menu::height(items)
+        + items.iter().filter(|item| item.id == "ui.insertOpenDesign").count() as f32 * (MenuItem::file_row_height() - 30.0))
+        .min(room);
+    let cursor_id = id.with("insert_design_cursor");
+    let mut cursor = if just_opened { None } else { ctx.data(|data| data.get_temp::<usize>(cursor_id)) };
+    let previous = cursor;
+    let enabled: Vec<_> = items.iter().map(|item| item.enabled && !item.is_sep() && !item.is_heading()).collect();
+    let enter = Menu::navigate(ctx, &enabled, &mut cursor);
+    ctx.data_mut(|data| {
+        if let Some(row) = cursor {
+            data.insert_temp(cursor_id, row);
+        } else {
+            data.remove::<usize>(cursor_id);
+        }
+    });
+    let mut picked = cursor.filter(|_| enter).and_then(|row| items.get(row)).cloned();
+    let popup = Container::new(ctx, Surface::Popup)
+        .area(id.with("insert_design"))
+        .fixed_pos(screen.center() - egui::vec2(width, height) * 0.5)
+        .constrain(true)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            Menu::frame().show(ui, |ui| {
+                ui.set_width((width - Menu::frame().total_margin().sum().x).max(1.0));
+                egui::ScrollArea::vertical().max_height((room - Menu::frame().total_margin().sum().y).max(1.0)).show(ui, |ui| {
+                    for (index, item) in items.iter().enumerate() {
+                        let row = MenuItem::from_item(item, cursor == Some(index));
+                        let response = if item.id == "ui.insertOpenDesign" {
+                            row.show_file(
+                                ui,
+                                item.params
+                                    .as_ref()
+                                    .and_then(|params| params.get("path")?.as_str())
+                                    .and_then(|path| crate::home::file_art(&app.home, path)),
+                            )
+                        } else {
+                            row.show(ui)
+                        };
+                        if cursor == Some(index) && cursor != previous {
+                            response.scroll_to_me(None);
+                        }
+                        if response.clicked() && enabled[index] {
+                            picked = Some(item.clone());
+                        }
+                    }
+                });
+            });
+        });
+    let escape = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let outside = !just_opened
+        && ctx.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|p| !popup.response.rect.contains(p)));
+    MenuOutput { picked, close: escape || outside, ..MenuOutput::default() }
 }
 
 /// Draw the open menu in `ctx`'s window and act on its picks and on clicks outside it.
@@ -3863,7 +3942,9 @@ fn show_menu(app: &mut SolveApp, ctx: &egui::Context) {
         app.menu.shown = false;
         return;
     }
-    let output = if app.menu.radial {
+    let output = if target == Target::InsertDesign {
+        show_insert_design_picker(app, ctx, id, &list, just_opened)
+    } else if app.menu.radial {
         Menu::marking_popup(ctx, id, at, &list, &radial_items(app), just_opened)
     } else {
         Menu::popup(ctx, id, app.menu.opener.map_or(MenuAnchor::Point(at), MenuAnchor::Rect), &list, just_opened)
