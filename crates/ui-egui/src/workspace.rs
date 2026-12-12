@@ -1097,6 +1097,7 @@ pub const SECTIONS: &[Section] = &[
             "sheet.fold",
             "sheet.tab",
             "sheet.perforate",
+            "sheet.bend_markers",
             "sheet.hardware",
             "sheet.jog",
             "sheet.convert",
@@ -3024,6 +3025,7 @@ mod tests {
         assert_eq!(h.app.ui.tab, "SHEET METAL");
         let specs = solidcraft_engine_app::command_specs();
         let (create, _) = layout("SHEET METAL", "CREATE", &specs).unwrap();
+        assert!(create.iter().any(|c| c.id == "sheet.bend_markers"));
         assert!(create.iter().any(|c| c.id == "sheet.convert"), "Convert to Sheet Metal is in the Sheet Metal tab's Create panel");
         for id in ["sheet.flange", "parameters.change", "config.table"] {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the fresh Sheet Metal tab");

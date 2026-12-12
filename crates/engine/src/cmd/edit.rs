@@ -4150,6 +4150,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
             spec.id,
             "sheet.flange"
                 | "sheet.hem"
+                | "sheet.bend_markers"
                 | "sheet.perforate"
                 | "sheet.hardware"
                 | "sheet.fold"

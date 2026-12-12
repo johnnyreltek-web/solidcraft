@@ -7912,7 +7912,8 @@ fn rememberable(kind: &Kind) -> bool {
             | Kind::ViewDxf { .. }
             | Kind::SketchModify(_)
             | Kind::Sheet(
-                crate::dialogs_sheet::Sm::Perforate { .. }
+                crate::dialogs_sheet::Sm::BendMarkers { .. }
+                    | crate::dialogs_sheet::Sm::Perforate { .. }
                     | crate::dialogs_sheet::Sm::Hem { .. }
                     | crate::dialogs_sheet::Sm::Fold { .. }
                     | crate::dialogs_sheet::Sm::Path { .. }

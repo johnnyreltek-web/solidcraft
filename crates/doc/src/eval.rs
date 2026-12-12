@@ -30208,6 +30208,7 @@ fn eval_feature_kind(
         | FeatureKind::SheetFlange { .. }
         | FeatureKind::SheetCornerJoin { .. }
         | FeatureKind::SheetHem { .. }
+        | FeatureKind::SheetBendMarkers { .. }
         | FeatureKind::SheetPerforate { .. }
         | FeatureKind::SheetFold { .. }
         | FeatureKind::SheetPath { .. }

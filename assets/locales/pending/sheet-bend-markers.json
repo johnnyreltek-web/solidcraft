@@ -1,0 +1,14 @@
+{
+  "en": {
+    "cmd.sheet_bend_markers": "Bend Markers",
+    "help.sheet.bend_markers": "Cut circular notches at the exterior ends of the sheet's bends. Use them to align the blank at the press brake.",
+    "ui.bend_markers_both_ends": "Both ends",
+    "ui.bend_markers_title": "Bend Markers"
+  },
+  "fr": {
+    "cmd.sheet_bend_markers": "Repères de pliage",
+    "help.sheet.bend_markers": "Découpez des encoches circulaires aux extrémités extérieures des plis de la tôle. Elles servent à aligner le flan sur la presse plieuse.",
+    "ui.bend_markers_both_ends": "Les deux extrémités",
+    "ui.bend_markers_title": "Repères de pliage"
+  }
+}
