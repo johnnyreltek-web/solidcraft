@@ -204,6 +204,22 @@ impl Document {
         (groups != self.browser_groups || order != self.browser_order).then_some((groups, order))
     }
 
+    /// The displayed component entries, including loose occurrences with no saved rank.
+    pub fn component_browser_entries(&self, parent: u64, holder: Option<u64>) -> Vec<BrowserEntry> {
+        let mut entries = self.ordered_entries(parent, "components", holder);
+        if holder.is_none() {
+            let grouped: BTreeSet<&str> =
+                self.browser_groups.iter().filter(|g| g.component == parent && g.folder == "components").flat_map(BrowserGroup::item_keys).collect();
+            entries.retain(|e| e.as_item().is_none_or(|key| !grouped.contains(key)));
+            let listed: BTreeSet<String> = entries.iter().filter_map(|e| e.as_item().map(str::to_owned)).collect();
+            entries.extend(self.occurrences.iter().filter(|o| o.parent == parent).filter_map(|o| {
+                let key = o.id.to_string();
+                (!grouped.contains(key.as_str()) && !listed.contains(&key)).then_some(BrowserEntry::Item(key))
+            }));
+        }
+        entries
+    }
+
     /// Put placements of one component in the order the browser shows them: the saved
     /// `components` order, then the rest as they were.
     pub fn sort_placements(&self, parent: u64, ids: &mut [u64]) {

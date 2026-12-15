@@ -89,7 +89,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("folder")
         .contract(&GROUP_CONTRACT)
         .output(output_schema_for::<BrowserGroupMade>)
-        .params("folder?: bodies|sketches|construction; component?: id (default 0); parent?: group id (the new group nests in it, taking its component and folder; at most 8 levels); name?; items?: [keys] (they leave other groups)"),
+        .params("folder?: bodies|sketches|construction|components; component?: id (default 0); parent?: group id (the new group nests in it, taking its component and folder; at most 8 levels); name?; items?: [keys] (they leave other groups; components use direct child occurrence IDs as strings)"),
     CommandSpec::new("browser.ungroup", "Ungroup", crate::checked!("browser.ungroup", ungroup))
         .icon("folder")
         .contract(&UNGROUP_CONTRACT)
@@ -265,7 +265,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&FOLD_CONTRACT)
         .output(output_schema_for::<BrowserFoldResult>)
         .params(
-        "path?: [occurrence ids] (that placement's branch); component?: id; folder?: bodies|sketches|construction; group?: id; \
+        "path?: [occurrence ids] (that placement's branch); component?: id; folder?: bodies|sketches|construction|components; group?: id; \
          omit all for the whole tree: every placement, folder and group at every level. The row it starts from (the design row for the whole tree) stays open, so its first level remains visible. \
          Display only; not an undo step → open, open_by_default, closed_by_default",
     ),
@@ -286,8 +286,8 @@ const FOLDERS: [&str; 3] = ["bodies", "sketches", "construction"];
 
 fn folder_of(p: &Value, cmd: &str) -> Result<String> {
     match str_(p, "folder") {
-        Some(f) if FOLDERS.contains(&f) => Ok(f.to_string()),
-        _ => Err(bad(cmd, "`folder` must be bodies, sketches or construction")),
+        Some(f) if solidcraft_doc::BROWSER_FOLDERS.contains(&f) => Ok(f.to_string()),
+        _ => Err(bad(cmd, "`folder` must be bodies, sketches, construction or components")),
     }
 }
 
@@ -370,7 +370,7 @@ fn holder_list<'a>(d: &'a mut solidcraft_doc::Document, component: u64, folder: 
 /// Name every group under `holder` in its list, where they are drawn, so a position among them
 /// can be found.
 fn settle(d: &mut solidcraft_doc::Document, component: u64, folder: &str, holder: Option<u64>) {
-    let all = d.ordered_entries(component, folder, holder);
+    let all = if folder == "components" { d.component_browser_entries(component, holder) } else { d.ordered_entries(component, folder, holder) };
     if let Some(list) = holder_list(d, component, folder, holder) {
         *list = all;
     }
@@ -393,6 +393,7 @@ fn take_out(d: &mut solidcraft_doc::Document, component: u64, folder: &str, gone
 /// the command reports success (#28547). A key the folder's lists already hold stays movable.
 fn known_items(s: &Session, component: u64, folder: &str, items: &[BrowserEntry], cmd: &str) -> Result<()> {
     let mut known: std::collections::HashSet<String> = match folder {
+        "components" => s.doc.occurrences.iter().filter(|o| o.parent == component).map(|o| o.id.to_string()).collect(),
         "bodies" => s.model.state().bodies.iter().filter(|b| s.doc.model_body_component(b) == component).map(|b| b.name.clone()).collect(),
         _ => s
             .doc
@@ -403,6 +404,15 @@ fn known_items(s: &Session, component: u64, folder: &str, items: &[BrowserEntry]
             .map(|f| f.id.to_string())
             .collect(),
     };
+    if folder == "components" {
+        let mut seen = HashSet::new();
+        for entry in items {
+            if !seen.insert(entry) || entry.as_item().is_some_and(|key| !known.contains(key)) {
+                return Err(bad(cmd, "component folders require distinct direct child occurrence IDs"));
+            }
+        }
+        return Ok(());
+    }
     let grouped = s.doc.browser_groups.iter().filter(|g| g.component == component && g.folder == folder).flat_map(|g| g.item_keys());
     known.extend(grouped.map(str::to_string));
     let ordered = s.doc.browser_order.get(&format!("{component}/{folder}")).into_iter().flatten().filter_map(BrowserEntry::as_item);
@@ -539,6 +549,12 @@ fn move_items(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
     known_items(s, component, &folder, &items, cmd)?;
+    if folder == "components"
+        && let Some(anchor) = &before
+        && (items.contains(anchor) || !s.doc.component_browser_entries(component, to).contains(anchor))
+    {
+        return Err(bad(cmd, "choose a different entry in the destination as the insertion point"));
+    }
     let d = s.doc_mut();
     // Where a group list is silent about its child groups, the ones it names come first: name
     // them all, so `before` can be one of them.
@@ -576,7 +592,7 @@ fn order(s: &mut Session, p: &Value) -> Result<Value> {
             BrowserEntry::Item(_) => {}
             BrowserEntry::Group(id) => match s.doc.browser_group(*id) {
                 None => return Err(no_group(cmd, *id)),
-                Some(g) if components || g.component != component || g.folder != folder || g.parent.is_some() => {
+                Some(g) if g.component != component || g.folder != folder || g.parent.is_some() => {
                     return Err(bad(cmd, format!("group {id} is not a top-level group of this folder")));
                 }
                 Some(_) => {}

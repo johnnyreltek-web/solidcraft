@@ -227,6 +227,7 @@ fn open_found_item_rows(app: &mut SolveApp, component: u64, path: &[u64], folder
     // An item of the design itself is in no placement: its folder is the design's (`c0`).
     let scope = if path.is_empty() { format!("c{component}") } else { occurrence_key(path) };
     let mut rows = vec![("c0".to_string(), true)];
+    rows.extend(component_folder_keys(app, path).into_iter().map(|k| (k, false)));
     rows.extend((1..=path.len()).map(|depth| (occurrence_key(&path[..depth]), placement_start_open)));
     rows.push((format!("{scope}/{folder}"), start_open));
     rows.extend(group_chain(app, component, folder, key).into_iter().map(|id| (format!("{scope}/g{id}"), start_open)));
@@ -311,6 +312,7 @@ fn find_occurrence_in_tree(app: &mut SolveApp, path: &[u64]) {
     app.tree.reveal_occurrence = Some(path.to_vec());
     let placement_start_open = app.preferences.browser_components_open && rows_start_open(app);
     let mut rows = vec![("c0".to_string(), true)];
+    rows.extend(component_folder_keys(app, path).into_iter().map(|k| (k, false)));
     rows.extend((1..path.len()).map(|depth| (occurrence_key(&path[..depth]), placement_start_open)));
     open_found_rows(app, rows);
 }
@@ -894,6 +896,11 @@ pub fn group_items(app: &SolveApp, id: u64, scope: &str) -> Vec<Item> {
                 .with(json!({ "component": g.component, "folder": g.folder, "parent": id, "path": scope_path(scope) })),
         );
     }
+    if g.folder == "components" {
+        v.push(Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({"group":id})));
+        v.push(Item::action("ui.ungroup", "Ungroup", "folder").with(json!({"group":id})));
+        return v;
+    }
     v.extend([
         Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({ "group": id })),
         Item::action("ui.ungroup", "Ungroup", "folder").with(json!({ "group": id })),
@@ -1166,7 +1173,7 @@ pub fn group_action(app: &mut SolveApp, action: &str, p: &Value) {
             {
                 // The new group shows open, in its open folder and group, under its placement's
                 // row and the placements above that one, which start closed (#27732).
-                let start_open = rows_start_open(app);
+                let start_open = folder != "components" && rows_start_open(app);
                 let placement_start_open = app.preferences.browser_components_open && start_open;
                 for depth in 1..=path.len() {
                     if let Some(above) = path.get(..depth) {
@@ -1534,6 +1541,9 @@ fn remember_reveal_source(app: &mut SolveApp, body: &str) {
 
 /// Opens the design row and every placement down to `path` (Find in Timeline).
 pub(crate) fn open_path(app: &mut SolveApp, path: &[u64]) {
+    for key in component_folder_keys(app, path) {
+        set_open(app, &key, false, true);
+    }
     set_open(app, "c0", true, true);
     let start_open = rows_start_open(app);
     for depth in 1..=path.len() {
@@ -2490,9 +2500,7 @@ fn component_rows_inner(
             acts.menu = Some(menu);
         }
     }
-    for path in &root.children {
-        occurrence_rows(app, rows, path, d, acts, cache);
-    }
+    component_children(app, rows, id, &[], &root.children, d, acts, cache);
 }
 
 fn occurrence_key(path: &[u64]) -> String {
@@ -2774,6 +2782,17 @@ fn occurrence_rows_inner(
         acts.drop_from(source, DropAction::Component { to: placement.component, folder: d.folder, keys: d.keys.clone(), path: Some(path.to_vec()) });
     } else if let Some((d, zone, source)) = r.dropped_as::<PlacementDrag>() {
         match (zone, occurrence_sibling(app, d, placement.occurrence)) {
+            (Zone::Before, Some((parent, dragged)))
+                if app.session.doc.browser_groups.iter().any(|g| g.component == parent && g.folder == "components") =>
+            {
+                let target = placement.occurrence.to_string();
+                let group = app.session.doc.group_of_item(parent, "components", &target).map(|g| g.id);
+                let keys = dragged.iter().map(u64::to_string).collect();
+                acts.drop_from(
+                    source,
+                    DropAction::Move { comp: parent, folder: "components", keys, groups: vec![], group, before: Some(BrowserEntry::Item(target)) },
+                );
+            }
             (Zone::Before, Some((parent, dragged))) => {
                 let mut order: Vec<u64> = app.session.doc.occurrences.iter().filter(|o| o.parent == parent).map(|o| o.id).collect();
                 app.session.doc.sort_placements(parent, &mut order);
@@ -2820,8 +2839,105 @@ fn occurrence_rows_inner(
         features::rows(app, rows, placement.component, path, depth + 1, acts);
     }
     if path.len() < 64 {
-        for child in &placement.children {
-            occurrence_rows(app, rows, child, depth + 1, acts, cache);
+        component_children(app, rows, placement.component, path, &placement.children, depth + 1, acts, cache);
+    }
+}
+
+fn component_folder_keys(app: &SolveApp, path: &[u64]) -> Vec<String> {
+    let mut keys = Vec::new();
+    if app.session.doc.browser_groups.is_empty() {
+        return keys;
+    }
+    for (index, id) in path.iter().enumerate() {
+        let Some(occ) = app.session.doc.occurrences.iter().find(|o| o.id == *id) else { break };
+        let scope = if index == 0 { "c0".to_owned() } else { occurrence_key(&path[..index]) };
+        for group in group_chain(app, occ.parent, "components", &id.to_string()) {
+            keys.push(format!("{scope}/g{group}"));
+        }
+    }
+    keys
+}
+
+#[allow(clippy::too_many_arguments)]
+fn component_children(
+    app: &mut SolveApp,
+    rows: &mut Rows<'_>,
+    component: u64,
+    branch: &[u64],
+    children: &[Vec<u64>],
+    depth: usize,
+    acts: &mut Actions,
+    cache: &mut cache::Cache,
+) {
+    if !app.session.doc.browser_groups.iter().any(|g| g.component == component && g.folder == "components") {
+        for child in children {
+            occurrence_rows(app, rows, child, depth, acts, cache);
+        }
+        return;
+    }
+    let paths: std::collections::HashMap<u64, &[u64]> = children.iter().filter_map(|path| Some((*path.last()?, path.as_slice()))).collect();
+    let scope = if branch.is_empty() { "c0".to_owned() } else { occurrence_key(branch) };
+    let doc = app.session.doc.clone();
+    let mut stack = vec![(None, depth, doc.component_browser_entries(component, None).into_iter())];
+    while let Some((holder, level, entries)) = stack.last_mut() {
+        let Some(entry) = entries.next() else {
+            stack.pop();
+            continue;
+        };
+        let depth = *level;
+        let holder = *holder;
+        let id = match entry {
+            BrowserEntry::Item(key) => {
+                if let Some(path) = key.parse::<u64>().ok().and_then(|id| paths.get(&id)) {
+                    occurrence_rows(app, rows, path, depth, acts, cache);
+                }
+                continue;
+            }
+            BrowserEntry::Group(id) => id,
+        };
+        let Some(group) = doc.browser_group(id) else { continue };
+        let members = doc.group_item_keys(id);
+        if app
+            .tree
+            .search
+            .hits()
+            .is_some_and(|hits| !members.iter().any(|key| key.parse::<u64>().ok().and_then(|id| paths.get(&id)).is_some_and(|path| hits.lists(path))))
+        {
+            continue;
+        }
+        let key = format!("{scope}/g{id}");
+        let open = is_open(app, &key, false);
+        let count = members.len().to_string();
+        let accept = |drag: &Dragged, _: Zone| {
+            !app.tree.search.on()
+                && same_document(app, drag)
+                && placement_drag(drag).is_some_and(|d| d.paths.iter().all(|p| p.split_last().is_some_and(|(_, parent)| parent == branch)))
+        };
+        let r = node_row(
+            rows,
+            Spec { key: &key, drops: panel::Drops { before: true, into: true }, accept: Some(&accept), ..Default::default() },
+            Row { depth, fold: Some(open), icon: "folder", label: &group.name, name: true, rename: true, count: &count, ..Default::default() },
+        );
+        if r.slow_rename && app.dialog.is_none() {
+            start_inline_rename(app, crate::context_menu::RenameWhat::Group(id), r.name_at());
+        } else if r.fold || r.clicked {
+            pick_folder(app, &key);
+            toggle(app, &key, false);
+        }
+        inline_rename(app, rows.ui(), r.name_at(), &group.name);
+        if let Some(at) = r.secondary {
+            acts.menu = Some((at, Target::Group { id, scope: scope.clone() }));
+        }
+        if let Some((drag, zone, source)) = r.dropped_as::<PlacementDrag>() {
+            let keys = drag.paths.iter().filter_map(|p| p.last().map(u64::to_string)).collect();
+            let (group, before) = match zone {
+                Zone::Into => (Some(id), None),
+                Zone::Before => (holder, Some(BrowserEntry::Group(id))),
+            };
+            acts.drop_from(source, DropAction::Move { comp: component, folder: "components", keys, groups: vec![], group, before });
+        }
+        if open && stack.len() <= solidcraft_engine::doc::MAX_GROUP_NESTING {
+            stack.push((Some(id), depth + 1, doc.component_browser_entries(component, Some(id)).into_iter()));
         }
     }
 }

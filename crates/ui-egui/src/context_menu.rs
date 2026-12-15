@@ -2059,6 +2059,18 @@ fn occurrence_items(app: &SolveApp, path: &[u64]) -> Vec<Item> {
             .map_or_else(|| entries.iter().position(|item| item.id == "ui.zoomTo").unwrap_or(entries.len()), |i| i + 1);
         entries.insert(at, enable);
     }
+    if let Some((id, branch)) = path.split_last()
+        && let Some(occ) = app.session.doc.occurrences.iter().find(|o| o.id == *id)
+        && selected_paths.iter().all(|p| p.split_last().is_some_and(|(_, parent)| parent == branch))
+    {
+        let keys: Vec<String> = selected_paths.iter().filter_map(|p| p.last().map(u64::to_string)).collect();
+        let params = json!({"component":occ.parent,"path":branch,"folder":"components","items":keys});
+        entries.push(act("ui.groupOccurrences", "Group Component Instances", "folder").with(params));
+    }
+    if app.session.doc.occurrences.iter().any(|o| o.parent == placement.component) {
+        let params = json!({"component":placement.component,"path":path,"folder":"components"});
+        entries.push(act("ui.newComponentFolder", "New Component Folder", "folder").with(params));
+    }
     // One placement of several can show another design on its own, above the row for all of them.
     if app.session.doc.links.contains_key(&placement.component)
         && app.session.doc.occurrences.iter().filter(|o| o.component == placement.component).count() > 1
@@ -2326,6 +2338,9 @@ fn component_items(app: &SolveApp, id: u64, occurrence: Option<u64>) -> Vec<Item
         delete_selected(app, &mut v);
     }
     let mut organize = Vec::new();
+    if id == 0 {
+        organize.push(act("ui.newComponentFolder", "New Component Folder", "folder").with(json!({"component":0,"folder":"components"})));
+    }
     if !several {
         organize.push(act("ui.newGroup", "New Group", "folder").with(json!({ "component": id })));
     }

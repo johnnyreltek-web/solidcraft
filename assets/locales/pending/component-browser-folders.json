@@ -1,0 +1,38 @@
+{
+  "ar": {
+    "ui.groupOccurrences": "تجميع مثيلات المكونات",
+    "ui.newComponentFolder": "مجلد مكونات جديد"
+  },
+  "de": {
+    "ui.groupOccurrences": "Komponenteninstanzen gruppieren",
+    "ui.newComponentFolder": "Neuer Komponentenordner"
+  },
+  "en": {
+    "ui.groupOccurrences": "Group Component Instances",
+    "ui.newComponentFolder": "New Component Folder"
+  },
+  "es": {
+    "ui.groupOccurrences": "Agrupar instancias de componentes",
+    "ui.newComponentFolder": "Nueva carpeta de componentes"
+  },
+  "he": {
+    "ui.groupOccurrences": "קיבוץ מופעי רכיבים",
+    "ui.newComponentFolder": "תיקיית רכיבים חדשה"
+  },
+  "ja": {
+    "ui.groupOccurrences": "コンポーネントインスタンスをグループ化",
+    "ui.newComponentFolder": "新規コンポーネントフォルダー"
+  },
+  "ko": {
+    "ui.groupOccurrences": "구성요소 인스턴스 그룹화",
+    "ui.newComponentFolder": "새 구성요소 폴더"
+  },
+  "vi": {
+    "ui.groupOccurrences": "Nhóm các phiên bản thành phần",
+    "ui.newComponentFolder": "Thư mục thành phần mới"
+  },
+  "zh": {
+    "ui.groupOccurrences": "对组件实例分组",
+    "ui.newComponentFolder": "新建组件文件夹"
+  }
+}

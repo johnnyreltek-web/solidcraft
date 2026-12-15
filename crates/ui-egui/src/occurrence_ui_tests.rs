@@ -1536,3 +1536,42 @@ fn a_parts_hidden_origin_axis_mirrors_and_patterns() {
     assert!(dir[0].abs() < 1e-9 && (dir[1] - 1.0).abs() < 1e-9 && dir[2].abs() < 1e-9, "{params}");
     assert!(h.app.session.visibility.shown_component_origins.is_empty(), "the folder stays off");
 }
+
+#[test]
+fn component_folders_group_siblings_and_reveal_each_placement() {
+    let mut h = Harness::new();
+    let mut ids = Vec::new();
+    for name in ["Frame", "Bearing", "Roller"] {
+        ids.push(h.app.run("component.create", json!({"name":name})).unwrap()["occurrence"].as_u64().unwrap());
+        h.app.run("component.activate", json!({"component":0})).unwrap();
+    }
+    let original = h.app.session.doc.occurrences.clone();
+    h.app.session.selection = ids[..2].iter().map(|id| Sel::Occurrence { path: vec![*id] }).collect();
+    let target = Target::Occurrence { path: vec![ids[0]] };
+    let menu = context_menu::items(&h.app, &target);
+    let action = menu.iter().find(|item| item.id == "ui.groupOccurrences").unwrap();
+    context_menu::run_item(&mut h.app, action, egui::Pos2::ZERO);
+    let group = h.app.session.doc.browser_groups.last().unwrap();
+    assert_eq!(group.item_keys().count(), 2);
+    let id = group.id;
+    h.app.run("browser.rename_group", json!({"group":id,"name":"Station"})).unwrap();
+    h.frames(3);
+    let folder = || super::drawn_rows().into_iter().find(|(label, ..)| label == "Station").unwrap();
+    let fold = folder().2.unwrap().center();
+    h.call("ui.click", json!({"x": fold.x, "y": fold.y}));
+    h.frames(3);
+    assert_eq!(folder().3, Some(false));
+    let row = |id: u64| crate::scenario::handle_at(&format!("row:occurrence:{id}")).unwrap();
+    let from = row(ids[2]);
+    let to = folder().1.center();
+    h.call("ui.drag", json!({"x0":from.x,"y0":from.y,"x1":to.x,"y1":to.y,"steps":12}));
+    h.frames(3);
+    assert!(h.app.session.doc.browser_group(id).unwrap().has_item(&ids[2].to_string()));
+    super::reveal_occurrence(&mut h.app, &[ids[0]]);
+    h.frames(3);
+    assert_eq!(folder().3, Some(true));
+    assert!(row(ids[0]).y < row(ids[1]).y);
+    h.app.run("browser.ungroup", json!({"group":id})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.session.doc.occurrences, original);
+}

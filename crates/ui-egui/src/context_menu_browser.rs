@@ -386,6 +386,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 app.set_status(tr!("browser.straighten_click_a"), false);
             }
         }
+        "ui.groupOccurrences" | "ui.newComponentFolder" => crate::browser::group_action(app, "ui.newGroup", p),
         "ui.newGroup" | "ui.ungroup" | "ui.groupSelected" => crate::browser::group_action(app, &item.id, p),
         "mesh.convert" | "mesh.reduce" if item.params.is_some() => {
             if let Some(body) = p.get("body").and_then(Value::as_str)
